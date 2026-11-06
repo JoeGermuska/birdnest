@@ -652,5 +652,11 @@
   "feed_url": null,
   "backfill": "none",
   "note": "single pages added by hand with writing.py add; no feed"
+ },
+ {
+  "name": "And It Don't Stop",
+  "home_url": "https://robertchristgau.substack.com",
+  "feed_url": "https://robertchristgau.substack.com/feed",
+  "kind": "criticism"
  }
 ]
