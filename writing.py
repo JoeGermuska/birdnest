@@ -566,7 +566,7 @@ drop table if exists writing_match;
 drop table if exists writing;
 drop table if exists writing_source;
 create table writing_source (
-    slug text primary key, name text, kind text, home_url text, members_only integer, note text);
+    slug text primary key, name text, kind text, home_url text, members_only integer, note text, listen_url text);
 create table writing (
     writing_id integer primary key, url text, title text, published text,
     source text, source_slug text references writing_source(slug), source_kind text, members_only integer, listen_url text);
@@ -576,12 +576,13 @@ create index writing_match_artist on writing_match(artist_id);
 """
 
 
-def listen_url(feed_url, guid):
-    """pod.link's page for one episode (a choice of podcast apps), from the feed's address and the episode's id; None without both."""
-    if not feed_url or not guid:
+def listen_url(feed_url, guid, show=False):
+    """pod.link's page for one episode (a choice of podcast apps), from the feed's address and the episode's id; with show,
+    the page for the whole podcast. None without what it needs."""
+    if not feed_url or not (guid or show):
         return None
     b64 = lambda text: base64.urlsafe_b64encode(text.encode()).decode().rstrip('=')
-    return f'https://pod.link/{b64(feed_url)}/episode/{b64(guid)}'
+    return f'https://pod.link/{b64(feed_url)}' + ('' if show else f'/episode/{b64(guid)}')
 
 
 def slugify(name):
@@ -615,8 +616,9 @@ def publish(conn, birds_path=BIRDS_DB):
         slug = slugify(r['source'])
         if slug not in sources:
             sources.add(slug)
-            birds.execute('insert into writing_source values (?,?,?,?,?,?)',
-                          (slug, r['source'], r['source_kind'], r['home_url'], r['members_only'], r['note']))
+            birds.execute('insert into writing_source values (?,?,?,?,?,?,?)',
+                          (slug, r['source'], r['source_kind'], r['home_url'], r['members_only'], r['note'],
+                           listen_url(r['feed_url'], None, show=True) if r['source_kind'] == 'podcast' else None))
         if r['item_id'] not in seen:
             seen.add(r['item_id'])
             birds.execute('insert into writing values (?,?,?,?,?,?,?,?,?)',

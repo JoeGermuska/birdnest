@@ -1,4 +1,5 @@
 {% extends "_base.html" %}
+{% from '_listen.html' import listen with context %}
 {% block title %}{{ 'Podcasts' if podcasts else 'Reading' }}{% endblock title %}
 {% block content %}
 <section class="detail reading-page">
@@ -8,12 +9,14 @@
         {% if not podcasts %}· <a href="{{ url_for('ranking', kind='publications') }}">publications as a timeline →</a>{% endif %}</p>
 
     <h2>Latest about artists we've played</h2>
-    <ul class="reading">
+    <ul class="reading{{ ' listenable' if podcasts }}">
         {% for w in index.latest %}
-        <li>
+        <li>{% if podcasts %}{{ listen(w.listen_url) }}{% endif %}
+            <div>
             <a href="{{ w.url }}" target="_blank" rel="noopener">{{ w.title }}</a>
-            <span class="reading-meta"><a href="{{ url_for('podcast_source' if podcasts else 'reading_source', slug=w.source_slug) }}">{{ w.source }}</a>{% if w.members_only %} · members{% endif %}{% if w.published %} · {{ w.published }}{% endif %}{% if w.listen_url %} · <a href="{{ w.listen_url }}" target="_blank" rel="noopener">listen via pod.link</a>{% endif %}</span>
+            <span class="reading-meta"><a href="{{ url_for('podcast_source' if podcasts else 'reading_source', slug=w.source_slug) }}">{{ w.source }}</a>{% if w.members_only %} · members{% endif %}{% if w.published %} · {{ w.published }}{% endif %}</span>
             <div class="reading-about">{% for a in w.about[:4] %}<a href="{{ url_for('artist', spotify_id=a.spotify_id) }}">{{ a.name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if w.about|length > 4 %} and {{ w.about|length - 4 }} more{% endif %}</div>
+            </div>
         </li>
         {% endfor %}
     </ul>

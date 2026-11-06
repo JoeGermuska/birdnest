@@ -957,6 +957,7 @@ def test_listen_links_and_filling_in_episode_ids(tmp_path):
     # the address pod.link opened for the Popcast episode "Miranda Lambert on Mentoring Ella Langley..."
     assert writing.listen_url('https://feeds.simplecast.com/W1rB_kgL', '7e67115c-db20-438f-8fa5-54ffb81bb015') == (
         'https://pod.link/aHR0cHM6Ly9mZWVkcy5zaW1wbGVjYXN0LmNvbS9XMXJCX2tnTA/episode/N2U2NzExNWMtZGIyMC00MzhmLThmYTUtNTRmZmI4MWJiMDE1')
+    assert writing.listen_url('https://feeds.simplecast.com/W1rB_kgL', None, show=True) == 'https://pod.link/aHR0cHM6Ly9mZWVkcy5zaW1wbGVjYXN0LmNvbS9XMXJCX2tnTA'
     assert writing.listen_url('https://feeds.example/f', None) is None and writing.listen_url(None, 'g') is None
     conn = writing.connect(str(tmp_path / 'c.db'))
     conn.execute("insert into source (name, kind, feed_url, active) values ('Pod','podcast','https://p.example/feed',1)")
