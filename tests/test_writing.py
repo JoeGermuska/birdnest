@@ -969,3 +969,39 @@ def test_listen_links_and_filling_in_episode_ids(tmp_path):
     session = type('S', (), {'get': lambda self, url, **kw: type('R', (), {'content': feed, 'status_code': 200, 'raise_for_status': lambda s: None})()})()
     assert writing.fill_guids(conn, session, log=lambda *a: None) == 2
     assert [r[0] for r in conn.execute('select guid from item order by item_id')] == ['abc-123', 'g-2', None]
+
+
+def test_a_podcast_that_took_in_its_websites_posts_is_split(tmp_path, monkeypatch):
+    import writing_backfill as wb
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'writing_sources.json').write_text(json.dumps([
+        {'name': 'Mag site', 'kind': 'criticism', 'home_url': 'https://mag.example/', 'feed_url': 'https://mag.example/feed'},
+        {'name': 'Mag', 'kind': 'podcast', 'home_url': 'https://mag.example/', 'feed_url': 'https://pod.example/feed'}]))
+    conn = writing.connect(str(tmp_path / 'c.db'))
+    conn.execute("insert into source (name, kind, home_url, feed_url, active) values ('Mag','podcast','https://mag.example/','https://pod.example/feed',1)")
+    for url, title in [('https://mag.example/#g1', 'Episode one'), ('https://mag.example/ep/2', 'Episode two'), ('https://mag.example/a/review', 'An article')]:
+        conn.execute("insert into item (source_id, url, title, published) values (1,?,?,'2026-01-01T00:00:00Z')", (url, title))
+    conn.executescript(wb.SCHEMA)
+    conn.execute("insert into backfill_feed values (1, 'wp-json', 21, 0, 'x')")
+    feed = b"""<rss version="2.0"><channel><item><title>Episode two</title><link>https://mag.example/ep/2</link><guid>g2</guid>
+        <pubDate>Thu, 01 Jan 2026 00:00:00 +0000</pubDate></item></channel></rss>"""
+    session = type('S', (), {'get': lambda self, url, **kw: type('R', (), {'content': feed, 'status_code': 200, 'raise_for_status': lambda s: None})()})()
+    assert writing.split_source(conn, session, 'Mag', 'Mag site', dry_run=True, log=lambda *a: None) == 1   # looks, moves nothing
+    assert conn.execute('select count(*) from item where source_id=1').fetchone()[0] == 3
+    assert writing.split_source(conn, session, 'Mag', 'Mag site', log=lambda *a: None) == 1
+    names = {r['title']: r['name'] for r in conn.execute('select i.title, s.name from item i join source s using(source_id)')}
+    assert names == {'Episode one': 'Mag', 'Episode two': 'Mag', 'An article': 'Mag site'}
+    state = {r['name']: (r['method'], r['next_page'], r['done']) for r in conn.execute('select s.name, b.* from backfill_feed b join source s using(source_id)')}
+    assert state == {'Mag': ('paged', 2, 1), 'Mag site': ('wp-json', 21, 0)}        # the site's archive carries on under its own source
+
+
+def test_a_podcasts_archive_is_read_from_its_feed_not_its_website(monkeypatch):
+    import writing_backfill as wb
+    def never(*a, **k):
+        raise AssertionError('read the website posts')
+    monkeypatch.setattr(wb, '_wp_posts', never)
+    monkeypatch.setattr(wb, 'allowed', lambda *a, **k: True)
+    monkeypatch.setattr(wb, 'polite', lambda *a, **k: type('R', (), {'status_code': 404})())
+    src = {'name': 'Pod', 'kind': 'podcast', 'home_url': 'https://site.example/', 'feed_url': 'https://pod.example/feed'}
+    assert wb.page_feed(src, 'wp-json', 1, 3, lambda *a: None)[0] == 'paged'
+    assert wb.page_feed(src, None, 1, 3, lambda *a: None)[0] == 'paged'

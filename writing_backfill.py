@@ -297,6 +297,8 @@ def page_feed(src, method, next_page, max_requests, log):
     session = requests.Session()
     root = '{0.scheme}://{0.netloc}'.format(urlparse(src['home_url'] or src['feed_url']))
     items, failed = [], False
+    if src['kind'] == 'podcast':  # a show's archive is its feed: its website's posts (a magazine's, a blog's) are not episodes
+        method = 'paged'
     methods = [method] if method else ['wp-json', 'paged']
     for m in methods:
         page, first_urls, got = next_page or 1, None, 0

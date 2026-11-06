@@ -544,6 +544,13 @@
   "roundup": true
  },
  {
+  "name": "Goldmine Magazine",
+  "home_url": "https://www.goldminemag.com/",
+  "feed_url": "https://www.goldminemag.com/feed",
+  "kind": "criticism",
+  "backfill": "feed"
+ },
+ {
   "name": "Goldmine",
   "home_url": "https://www.goldminemag.com/",
   "feed_url": "https://feeds.megaphone.fm/goldmine",
@@ -594,6 +601,14 @@
   "kind": "podcast",
   "backfill": "feed",
   "roundup": true
+ },
+ {
+  "name": "Big Ears Festival",
+  "home_url": "https://bigearsfestival.org/",
+  "feed_url": "https://bigearsfestival.org/feed/",
+  "kind": "news",
+  "backfill": "feed",
+  "note": "the festival's own posts (announcements); matched, not published"
  },
  {
   "name": "Critical Listening",

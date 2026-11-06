@@ -1206,6 +1206,49 @@ def cmd_guids(args):
     print(f'{n} episodes given their id' + ('; python writing.py publish puts the listen links on the site' if n else ''))
 
 
+def split_source(conn, session, old, into, dry_run=False, log=print):
+    """A podcast source that also took in its website's posts (its archive read the site, not the feed): the show's feed says
+    which are episodes (and an address ending in '#guid' always is); the rest move to the source `into`, which must be in
+    writing_sources.json. -> number moved. Item ids are kept, so matches and decisions stay."""
+    sync_sources(conn)
+    src = conn.execute('select * from source where name=?', (old,)).fetchone()
+    dest = conn.execute('select * from source where name=? and active=1', (into,)).fetchone()
+    if not src or not dest or src['source_id'] == dest['source_id']:
+        raise ValueError(f'need two sources, {old!r} (a podcast) and {into!r} (in writing_sources.json)')
+    resp = polite_get(src['feed_url'], {'User-Agent': USER_AGENT}, session)
+    resp.raise_for_status()
+    feed = parse_feed(resp.content, src['feed_url'])
+    if not feed:
+        raise ValueError('no items in its feed: not moving anything')
+    urls = {f['url'] for f in feed}
+    keys = {(f['title'], f['published']) for f in feed}
+    move = [r for r in conn.execute('select item_id, url, title, published from item where source_id=?', (src['source_id'],))
+            if '#' not in r['url'] and r['url'] not in urls and (r['title'], r['published']) not in keys]
+    total = conn.execute('select count(*) from item where source_id=?', (src['source_id'],)).fetchone()[0]
+    log(f"{old}: {total} stored, {len(feed)} in its feed, {len(move)} to move to {into}, {total - len(move)} stay")
+    for r in move[:5]:
+        log(f"    e.g. {r['title'][:70]}")
+    if dry_run:
+        return len(move)
+    conn.executemany('update item set source_id=? where item_id=?', [(dest['source_id'], r['item_id']) for r in move])
+    state = conn.execute('select * from backfill_feed where source_id=?', (src['source_id'],)).fetchone() if conn.execute(
+        "select 1 from sqlite_master where name='backfill_feed'").fetchone() else None
+    if state:  # the site's archive carries on under its own source; the show's is its feed, which is read
+        conn.execute('insert or replace into backfill_feed values (?,?,?,?,?)', (dest['source_id'], state['method'], state['next_page'], state['done'], state[4]))
+        conn.execute('update backfill_feed set method=?, next_page=2, done=1 where source_id=?', ('paged', src['source_id']))
+    conn.commit()
+    return len(move)
+
+
+def cmd_split(args):
+    try:
+        n = split_source(connect(), requests.Session(), args.source, args.into, args.dry_run)
+    except (ValueError, requests.RequestException) as e:
+        print(e)
+        return
+    print(f'{n} moved' + ('' if args.dry_run else '; python writing.py publish puts that on the site'))
+
+
 def cmd_dedupe(args):
     conn = connect()
     n = merge_duplicates(conn)
@@ -1300,6 +1343,8 @@ HELP_SECTIONS = [
          'match again (run does 40 a source; raise N to drain a backlog)'),
         ('guids [--source NAME]', "podcast episodes stored before we kept the feed's id for them: fill it in (one read of each feed), "
                                   'so each gets its pod.link listen link; new ones have it already'),
+        ('split SOURCE --into NAME [-n]',
+         "a podcast source that took in its website's posts: the show's feed says which are episodes, the rest move to the site's own source"),
         ('dedupe', 'merge an episode stored twice (a feed that gave its show page one time and its own page the next): same source, '
                    'title and date; what was decided about its matches is kept'),
         ('publish', 'copy the accepted matches into birdnest.db (run, backfill and review already do this)')]),
@@ -1396,6 +1441,11 @@ def main(argv=None):
     gd = sub.add_parser('guids', help="fill in the feed's id for stored podcast episodes (for the pod.link links)")
     gd.add_argument('--source', help='only this source')
     gd.set_defaults(fn=cmd_guids)
+    sp = sub.add_parser('split', help="move a podcast source's website posts (not episodes) to the site's own source")
+    sp.add_argument('source', help='the podcast source')
+    sp.add_argument('--into', required=True, help='the source that takes the posts (it must be in writing_sources.json)')
+    sp.add_argument('-n', '--dry-run', action='store_true', help='say what would move, move nothing')
+    sp.set_defaults(fn=cmd_split)
     sub.add_parser('dedupe', help='merge an episode stored twice (same source, title and date)').set_defaults(fn=cmd_dedupe)
     sub.add_parser('rematch', help='match everything stored again').set_defaults(fn=cmd_rematch)
     rp = sub.add_parser('report', help='what matched lately')
