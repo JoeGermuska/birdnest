@@ -5,8 +5,7 @@
 <section class="detail reading-page">
     <hgroup class="title-unit"><h1>{{ source.name }}</h1><p class="subtitle">{{ source.pieces|length }} {{ 'episode' if source.kind == 'podcast' else 'piece' }}{{ 's' if source.pieces|length != 1 }} about {{ source.artists }} artist{{ 's' if source.artists != 1 }} we've played</p></hgroup>
     <p class="detail-meta">
-        {% if source.home_url %}<a href="{{ source.home_url }}" target="_blank" rel="noopener">{{ source.home_url|replace('https://', '')|replace('http://', '')|trim('/') }}</a> ·{% endif %}
-        {% if source.listen_url %}<a href="{{ source.listen_url }}" target="_blank" rel="noopener" title="Listen to the show in your podcast app, via pod.link">listen via pod.link</a> ·{% endif %}
+        {% if source.home_url %}<a href="{{ source.home_url }}" target="_blank" rel="noopener">{{ source.home_url|replace('https://', '')|replace('http://', '')|trim('/') }}</a>{% endif %}{% if source.listen_url %} {{ listen(source.listen_url) }}{% endif %}{% if source.home_url or source.listen_url %} ·{% endif %}
         {% if source.members_only %}mostly for members; we list titles and links only · {% endif %}
         {% if source.kind == 'podcast' %}<a href="{{ url_for('podcasts') }}">all podcasts</a>{% else %}<a href="{{ url_for('reading') }}">all reading</a>{% endif %}
     </p>
