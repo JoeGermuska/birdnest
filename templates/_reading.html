@@ -1,18 +1,19 @@
 {# Music writing about an artist or album: reading = history.reading_for(...). Pieces are other people's; we link out.
    With podcasts set, the same for podcast episodes (reading_for(..., podcasts=True)). #}
 {% set source_page = 'podcast_source' if podcasts else 'reading_source' %}
+{% from '_listen.html' import listen %}
 {% macro piece(w) -%}
-<a href="{{ w.url }}" target="_blank" rel="noopener">{{ w.title }}</a> <span class="reading-meta"><a href="{{ url_for(source_page, slug=w.source_slug) }}">{{ w.source }}</a>{% if w.members_only %} · members{% endif %}{% if w.published %} · {{ w.published }}{% endif %}{% if w.listen_url %} · <a href="{{ w.listen_url }}" target="_blank" rel="noopener">listen via pod.link</a>{% endif %}</span>
+{% if podcasts %}{{ listen(w.listen_url) }}<span>{% endif %}<a href="{{ w.url }}" target="_blank" rel="noopener">{{ w.title }}</a> <span class="reading-meta"><a href="{{ url_for(source_page, slug=w.source_slug) }}">{{ w.source }}</a>{% if w.members_only %} · members{% endif %}{% if w.published %} · {{ w.published }}{% endif %}</span>{% if podcasts %}</span>{% endif %}
 {%- endmacro %}
 {% if reading.about or reading.mentions %}
 <h2>{{ 'Podcast episodes' if podcasts else 'Further reading' }}</h2>
 {% if reading.about %}
-<ul class="reading">
+<ul class="reading{{ ' listenable' if podcasts }}">
     {% for w in reading.about[:6] %}<li>{{ piece(w) }}</li>{% endfor %}
 </ul>
 {% if reading.about|length > 6 %}
 <details class="reading-more"><summary>and {{ reading.about|length - 6 }} more</summary>
-    <ul class="reading">{% for w in reading.about[6:] %}<li>{{ piece(w) }}</li>{% endfor %}</ul>
+    <ul class="reading{{ ' listenable' if podcasts }}">{% for w in reading.about[6:] %}<li>{{ piece(w) }}</li>{% endfor %}</ul>
 </details>
 {% endif %}
 {% endif %}
@@ -22,7 +23,7 @@
 </p>
 {% if reading.mentions|length > 6 %}
 <details class="reading-more"><summary>and {{ reading.mentions|length - 6 }} more</summary>
-    <ul class="reading">{% for w in reading.mentions[6:] %}<li>{{ piece(w) }}</li>{% endfor %}</ul>
+    <ul class="reading{{ ' listenable' if podcasts }}">{% for w in reading.mentions[6:] %}<li>{{ piece(w) }}</li>{% endfor %}</ul>
 </details>
 {% endif %}
 {% endif %}

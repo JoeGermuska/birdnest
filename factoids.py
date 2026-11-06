@@ -305,7 +305,8 @@ class History:
         self.reading_by_artist, self.reading_by_album = defaultdict(list), defaultdict(list)
         self.reading_sources, self.reading_pieces = {}, {}
         if has('writing') and has('writing_match') and has('writing_source'):
-            for r in con.execute("select slug, name, kind, home_url, members_only, note from writing_source"):
+            src_listen = 'listen_url' if 'listen_url' in {c[1] for c in con.execute('pragma table_info(writing_source)')} else 'null as listen_url'
+            for r in con.execute(f"select slug, name, kind, home_url, members_only, note, {src_listen} from writing_source"):
                 self.reading_sources[r['slug']] = dict(r)
             listen = 'w.listen_url' if 'listen_url' in {c[1] for c in con.execute('pragma table_info(writing)')} else 'null'
             for r in con.execute(f"""select w.writing_id, w.url, w.title, w.published, w.source, w.source_slug, w.members_only,

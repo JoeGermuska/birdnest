@@ -1,0 +1,4 @@
+{# The headphones icon that opens an episode on pod.link (a choice of podcast apps); an empty slot of the same width when it has none, so rows line up. #}
+{% macro listen(url) -%}
+{% if url %}<a class="listen" href="{{ url }}" target="_blank" rel="noopener" title="Listen via pod.link" aria-label="Listen via pod.link"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15a2 2 0 0 1 2-2h1a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M15 15a2 2 0 0 1 2-2h1a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2z"/><path d="M4 15v-3a8 8 0 0 1 16 0v3"/></svg></a>{% else %}<span class="listen"></span>{% endif %}
+{%- endmacro %}
