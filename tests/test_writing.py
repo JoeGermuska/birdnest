@@ -922,3 +922,14 @@ def test_a_piece_is_shown_and_found_by_its_episode_page(tmp_path, monkeypatch, c
     writing.main(['unhide', 'https://s.example/episodes/x/an-episode/'])
     assert 'shown again' in capsys.readouterr().out
     assert not conn.execute('select count(*) from item_hidden').fetchone()[0]
+
+
+def test_a_page_on_a_podcast_sites_domain_is_not_filed_under_the_podcast(tmp_path):
+    conn = writing.connect(str(tmp_path / 'c.db'))
+    for name, kind, home in [('Popcast', 'podcast', 'https://www.nytimes.com/column/popcast'), ('Blog', 'criticism', 'https://blog.example/')]:
+        conn.execute("insert into source (name, kind, home_url, feed_url, active) values (?,?,?,?,1)", (name, kind, home, home + 'feed'))
+    page = dict(writing.blank_page(), title='x')
+    matcher = type('M', (), {'match': lambda self, **kw: []})()
+    assert writing.plan_page(conn, matcher, 'https://www.nytimes.com/2026/11/04/a.html', page)['source'] == 'Elsewhere'
+    assert writing.plan_page(conn, matcher, 'https://blog.example/post', page)['source'] == 'Blog'
+    assert writing.plan_page(conn, matcher, 'https://www.nytimes.com/2026/11/04/a.html', page, source='Popcast')['source'] == 'Popcast'

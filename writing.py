@@ -258,8 +258,8 @@ def plan_page(conn, matcher, url, page, source=None, kind='criticism', title=Non
         row = next((s for s in sources if s['name'].lower() == source.lower()), None)
         if not row:
             raise ValueError(f'no source named {source!r}; python writing.py sources lists them')
-    else:  # a site we already follow files it there
-        row = next((s for s in sources if s['home_url'] and site(s['home_url']) == site(url)), None)
+    else:  # a site we already follow files it there (not a podcast: its home is one show on a site that has much else, nytimes.com say)
+        row = next((s for s in sources if s['kind'] != 'podcast' and s['home_url'] and site(s['home_url']) == site(url)), None)
     followed = row is not None and row['feed_url'] is not None
     feeds = [] if followed else [f for f in page.get('feeds', []) if not any(f == s['feed_url'] for s in sources)]
     matches = matcher.match(title=title, tags=page['tags'], url=url, body=page['body_text'] or page['excerpt'], links=page['links'])
