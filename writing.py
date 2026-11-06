@@ -721,9 +721,9 @@ def refresh(source=None, force=False, rematch_first=False, birds_path=BIRDS_DB, 
         print(f"  {src['name']}: {n} new")
     print(f'{total} new items')
     if deepen_pages:
-        deepen_sources(conn, matcher, deepen_pages)
+        deepen_sources(conn, matcher, deepen_pages, source)
     if episode_pages:
-        episodes_sources(conn, episode_pages)
+        episodes_sources(conn, episode_pages, source)
     report(conn, birds, started)
     pieces, matches = publish(conn, birds_path)
     print(f'\npublished {pieces} pieces / {matches} matches to {birds_path}')
