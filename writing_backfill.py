@@ -362,11 +362,13 @@ def store_item(conn, matcher, source_id, it, stamp):
     if twin:
         if '#' in twin['url'] and '#' not in it['url'] and it['url'] != twin['url']:
             conn.execute('update or ignore item set url=? where item_id=?', (it['url'], twin['item_id']))
+        if it.get('guid'):
+            conn.execute('update item set guid=? where item_id=? and guid is null', (it['guid'], twin['item_id']))
         return False
     cur = conn.execute('insert or ignore into item (source_id, url, title, published, author, tags, excerpt, body_text, '
-                       'links, first_seen) values (?,?,?,?,?,?,?,?,?,?)',
+                       'links, first_seen, guid) values (?,?,?,?,?,?,?,?,?,?,?)',
                        (source_id, it['url'], it['title'], it['published'], None, json.dumps(it['tags']), it['excerpt'],
-                        it['body_text'], json.dumps(it['links']), stamp))
+                        it['body_text'], json.dumps(it['links']), stamp, it.get('guid') or None))
     if not cur.rowcount:
         return False
     writing.match_item(conn, matcher, cur.lastrowid, it['title'], it['tags'], it['url'], it['body_text'] or it['excerpt'], it['links'], stamp)

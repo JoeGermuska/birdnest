@@ -2,7 +2,7 @@
    With podcasts set, the same for podcast episodes (reading_for(..., podcasts=True)). #}
 {% set source_page = 'podcast_source' if podcasts else 'reading_source' %}
 {% macro piece(w) -%}
-<a href="{{ w.url }}" target="_blank" rel="noopener">{{ w.title }}</a> <span class="reading-meta"><a href="{{ url_for(source_page, slug=w.source_slug) }}">{{ w.source }}</a>{% if w.members_only %} · members{% endif %}{% if w.published %} · {{ w.published }}{% endif %}</span>
+<a href="{{ w.url }}" target="_blank" rel="noopener">{{ w.title }}</a> <span class="reading-meta"><a href="{{ url_for(source_page, slug=w.source_slug) }}">{{ w.source }}</a>{% if w.members_only %} · members{% endif %}{% if w.published %} · {{ w.published }}{% endif %}{% if w.listen_url %} · <a href="{{ w.listen_url }}" target="_blank" rel="noopener">listen via pod.link</a>{% endif %}</span>
 {%- endmacro %}
 {% if reading.about or reading.mentions %}
 <h2>{{ 'Podcast episodes' if podcasts else 'Further reading' }}</h2>

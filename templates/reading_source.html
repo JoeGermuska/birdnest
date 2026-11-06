@@ -11,7 +11,7 @@
     <ul class="reading">
         {% for w in source.pieces %}
         <li>
-            <a href="{{ w.url }}" target="_blank" rel="noopener">{{ w.title }}</a>{% if w.published %} <span class="reading-meta">{{ w.published }}</span>{% endif %}
+            <a href="{{ w.url }}" target="_blank" rel="noopener">{{ w.title }}</a>{% if w.published %} <span class="reading-meta">{{ w.published }}</span>{% endif %}{% if w.listen_url %} <a href="{{ w.listen_url }}" target="_blank" rel="noopener">listen via pod.link</a>{% endif %}
             <div class="reading-about">{% if w.about %}{% for a in w.about[:5] %}<a href="{{ url_for('artist', spotify_id=a.spotify_id) }}">{{ a.name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if w.about|length > 5 %} and {{ w.about|length - 5 }} more{% endif %}{% endif %}{% if w.mentions %}{% if w.about %}; also {% else %}mentions {% endif %}{% for a in w.mentions[:5] %}<a href="{{ url_for('artist', spotify_id=a.spotify_id) }}">{{ a.name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if w.mentions|length > 5 %} and {{ w.mentions|length - 5 }} more{% endif %}{% endif %}</div>
         </li>
         {% endfor %}
