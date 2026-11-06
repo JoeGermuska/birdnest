@@ -933,3 +933,21 @@ def test_a_page_on_a_podcast_sites_domain_is_not_filed_under_the_podcast(tmp_pat
     assert writing.plan_page(conn, matcher, 'https://www.nytimes.com/2026/11/04/a.html', page)['source'] == 'Elsewhere'
     assert writing.plan_page(conn, matcher, 'https://blog.example/post', page)['source'] == 'Blog'
     assert writing.plan_page(conn, matcher, 'https://www.nytimes.com/2026/11/04/a.html', page, source='Popcast')['source'] == 'Popcast'
+
+
+def test_the_same_episode_under_two_addresses_is_one_item(tmp_path):
+    import writing_backfill as wb
+    conn = writing.connect(str(tmp_path / 'c.db'))
+    conn.execute("insert into source (name, kind, feed_url, active) values ('Pod','podcast','https://p.example/feed',1)")
+    matcher = type('M', (), {'match': lambda self, **kw: []})()
+    def piece(url):
+        return {'url': url, 'title': 'Ep 1', 'published': '2026-01-01T00:00:00Z', 'tags': [], 'excerpt': '', 'body_text': '', 'links': []}
+    assert wb.store_item(conn, matcher, 1, piece('https://p.example/#g1'), 'now')
+    assert not wb.store_item(conn, matcher, 1, piece('https://p.example/ep/1'), 'now')       # the same episode, now with its own page
+    assert [r[0] for r in conn.execute('select url from item')] == ['https://p.example/ep/1']
+    # ones already stored twice are merged, keeping what was decided
+    conn.execute("insert into item (source_id, url, title, published) values (1,'https://p.example/#g1','Ep 1','2026-01-01T00:00:00Z')")
+    conn.execute("insert into match values (1, 7, null, .7, 'title', '', 'review', 'now'), (2, 7, null, .7, 'title', '', 'confirmed', 'now'), (2, 8, null, .7, 'title', '', 'review', 'now')")
+    assert writing.merge_duplicates(conn) == 1
+    assert [tuple(r) for r in conn.execute('select item_id, url from item')] == [(1, 'https://p.example/ep/1')]
+    assert {tuple(r) for r in conn.execute('select artist_id, status from match')} == {(7, 'confirmed'), (8, 'review')}

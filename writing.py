@@ -285,6 +285,32 @@ def store_page(conn, matcher, url, page, plan, sources_file=SOURCES_FILE):
     return item_id
 
 
+def merge_duplicates(conn):
+    """One item where a source holds the same title and date twice (an episode the feed once gave under the show's page and
+    later under its own): the first one stays, with the better address and whatever was decided about its matches. -> number removed"""
+    removed = 0
+    for src, title, published in conn.execute('select source_id, title, published from item where published is not null '
+                                              'group by 1, 2, 3 having count(*) > 1').fetchall():
+        keep, *dups = conn.execute('select * from item where source_id=? and title=? and published=? order by item_id',
+                                   (src, title, published)).fetchall()
+        for d in dups:
+            for m in conn.execute('select * from match where item_id=?', (d['item_id'],)).fetchall():
+                mine = conn.execute('select status from match where item_id=? and artist_id=?', (keep['item_id'], m['artist_id'])).fetchone()
+                if not mine:
+                    conn.execute('update match set item_id=? where item_id=? and artist_id=?', (keep['item_id'], d['item_id'], m['artist_id']))
+                elif mine['status'] in ('review', 'auto') and m['status'] in ('confirmed', 'rejected'):
+                    conn.execute('update match set status=? where item_id=? and artist_id=?', (m['status'], keep['item_id'], m['artist_id']))
+            url = d['url'] if '#' in keep['url'] and '#' not in d['url'] else keep['url']
+            page_url = keep['page_url'] or d['page_url']
+            conn.execute('delete from match where item_id=?', (d['item_id'],))
+            conn.execute('delete from item where item_id=?', (d['item_id'],))
+            conn.execute('update item set url=?, page_url=? where item_id=?', (url, page_url, keep['item_id']))
+            keep = conn.execute('select * from item where item_id=?', (keep['item_id'],)).fetchone()
+            removed += 1
+    conn.commit()
+    return removed
+
+
 def remove_source(name, sources_file=SOURCES_FILE):
     """Take a source out of writing_sources.json (the next sync switches it off; what it gave stays stored). -> name or None"""
     existing = json.load(open(sources_file))
@@ -1120,6 +1146,12 @@ def cmd_veto(args):
         print(f'dropped {dropped}; published {pieces_n} pieces / {matches_n} matches to {BIRDS_DB}')
 
 
+def cmd_dedupe(args):
+    conn = connect()
+    n = merge_duplicates(conn)
+    print(f'{n} duplicates merged' + ('; python writing.py publish puts that on the site' if n else ''))
+
+
 def cmd_hide(args):
     """hide URL: keep a piece off the site (a duplicate, junk, not writing). unhide URL undoes it."""
     conn = connect()
@@ -1206,6 +1238,8 @@ HELP_SECTIONS = [
         ('deepen [--source NAME] [--pages N] [--minutes M]',
          'some feeds give only a teaser, so a name inside the article is never seen: read those pieces in full, newest first, and '
          'match again (run does 40 a source; raise N to drain a backlog)'),
+        ('dedupe', 'merge an episode stored twice (a feed that gave its show page one time and its own page the next): same source, '
+                   'title and date; what was decided about its matches is kept'),
         ('publish', 'copy the accepted matches into birdnest.db (run, backfill and review already do this)')]),
     ('Looking:', [
         ('sources', "every source: pieces stored, matched, about artists we've played, latest post, any trouble"),
@@ -1297,6 +1331,7 @@ def main(argv=None):
     wy.add_argument('url')
     wy.add_argument('artist', nargs='?', help='an artist you expected it to match')
     wy.set_defaults(fn=cmd_why)
+    sub.add_parser('dedupe', help='merge an episode stored twice (same source, title and date)').set_defaults(fn=cmd_dedupe)
     sub.add_parser('rematch', help='match everything stored again').set_defaults(fn=cmd_rematch)
     rp = sub.add_parser('report', help='what matched lately')
     rp.add_argument('--days', type=int, default=7)

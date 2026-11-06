@@ -334,7 +334,14 @@ def page_feed(src, method, next_page, max_requests, log):
 
 
 def store_item(conn, matcher, source_id, it, stamp):
-    """Insert an item (unless we have it) and match it. -> True if it was new."""
+    """Insert an item (unless we have it) and match it. -> True if it was new. The same episode under another address
+    (a feed that gave the show's page one time and the episode's the next) is not new: it takes the better address."""
+    twin = conn.execute('select item_id, url from item where source_id=? and title=? and published=?',
+                        (source_id, it['title'], it['published'])).fetchone() if it['published'] else None
+    if twin:
+        if '#' in twin['url'] and '#' not in it['url'] and it['url'] != twin['url']:
+            conn.execute('update or ignore item set url=? where item_id=?', (it['url'], twin['item_id']))
+        return False
     cur = conn.execute('insert or ignore into item (source_id, url, title, published, author, tags, excerpt, body_text, '
                        'links, first_seen) values (?,?,?,?,?,?,?,?,?,?)',
                        (source_id, it['url'], it['title'], it['published'], None, json.dumps(it['tags']), it['excerpt'],
