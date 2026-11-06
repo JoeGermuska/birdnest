@@ -14,6 +14,8 @@
         names: {},            // id -> track name (defaults to "Track <id>")
         autoplay: true,       // after a track ends with nothing to follow, Spotify plays something of its own
         autoplays: 0,
+        stalled: false,       // "playing" but the position stands still (a browser whose Widevine is refused)
+        startedAt: 0,
         listeners: {},
         emit() {
             const l = this.listeners.player_state_changed;
@@ -25,7 +27,7 @@
                                               artists: [{name: 'An Artist'}], linked_from: null}}});
         },
         play(id) {
-            this.track = id; this.paused = false; this.position = 0;
+            this.track = id; this.paused = false; this.position = 0; this.stalled = false; this.startedAt = Date.now();
             this.emit();
         },
         // the current track plays out: a last event near the end, then Spotify stops at 0 (and, with autoplay on
@@ -65,7 +67,12 @@
         connect() { setTimeout(() => F.listeners.ready && F.listeners.ready({device_id: 'test-device'}), 20); return Promise.resolve(true); }
         disconnect() {}
         activateElement() { return Promise.resolve(); }
-        getCurrentState() { return Promise.resolve(null); }
+        getCurrentState() {
+            if (!F.track) return Promise.resolve(null);
+            const position = F.stalled || F.paused ? F.position : F.position + Date.now() - F.startedAt;
+            return Promise.resolve({paused: F.paused, loading: false, position, duration: F.duration,
+                                    track_window: {current_track: {id: F.relink[F.track] || F.track}}});
+        }
         togglePlay() { F.paused = !F.paused; F.emit(); return Promise.resolve(); }
         pause() { F.paused = true; F.emit(); return Promise.resolve(); }
         nextTrack() { F.calls.push({method: 'SDK', path: 'nextTrack'}); return Promise.resolve(); }

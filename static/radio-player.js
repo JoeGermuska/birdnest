@@ -546,6 +546,7 @@
                     onState(state, id, t.name);
                 });
                 p.connect();
+                setInterval(checkStall, window.birdsRadioStallCheckMs || 2000);
             };
             loadScript('https://sdk.scdn.co/spotify-player.js');
         },
@@ -557,6 +558,26 @@
         pause() { S.player.pause(); },
         reconnect,
     };
+
+    // The SDK can stall without saying anything (a browser whose Widevine isn't working gets its license requests
+    // refused, and the audio stops after a few seconds): the state says "playing" but the position stands still,
+    // and the player no longer answers ▶. Two checks in a row finding the position moved less than half of real
+    // time is a stall: say so, and let the next ▶ reconnect and start the track again.
+    async function checkStall() {
+        if (!S.player || !S.ready || !S.active || !S.clock || S.clock.paused || S.pending != null) { S.lastPos = null; return; }
+        const state = await S.player.getCurrentState().catch(() => null);
+        if (!state || state.paused || state.loading) { S.lastPos = null; return; }
+        const id = state.track_window.current_track.id;
+        if (S.lastPos && S.lastPos.id === id && state.position - S.lastPos.pos < (Date.now() - S.lastPos.at) / 2) {
+            if (++S.lastPos.same < 2) return;
+            S.lastPos = null;
+            S.ready = false;
+            clearTimeout(S.endTimer);
+            $('rp-play').textContent = '▶';
+            $('rp-play').setAttribute('aria-label', 'Play');
+            status(`Playback stopped: Spotify's player stalled in this browser. That usually means its DRM (Widevine) isn't working here. Press ▶ to try again, or use another browser (Chrome, Safari or Arc).`);
+        } else S.lastPos = {id, pos: state.position, at: Date.now(), same: 0};
+    }
 
     // Spotify's embed, in the bar: loaded with one track at a time. It reports what it's playing about once a
     // second. At the end of a track it doesn't pause, its position just stops at the duration, so that counts as

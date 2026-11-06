@@ -65,6 +65,21 @@ def test_track_end_plays_the_next_one(page, server):
     assert never_used_spotify_queue(page)
 
 
+def test_a_stalled_player_says_so_and_play_starts_the_track_again(page, server):
+    page.add_init_script('window.birdsRadioStallCheckMs = 150')
+    start_from_show_track(page, server)
+    first = plays(page)[0]
+    fake(page, 'stalled = true')
+    page.wait_for_function('document.getElementById("rp-now").textContent.includes("stalled")')
+    assert page.text_content('#rp-play') == '▶'
+    page.click('#rp-play')
+    page.wait_for_function('FakeSpotify.playsOf().length === 2')
+    assert plays(page) == [first, first], 'the same track starts again'
+    wait(page, 800)
+    assert 'stalled' not in page.text_content('#rp-now')
+    assert not page.errors
+
+
 def test_next_button_plays_the_next_track_in_the_list(page, server):
     start_from_show_track(page, server)
     ids = live_ids(page)
