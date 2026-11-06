@@ -27,6 +27,7 @@ that keeps failing backs off. Requests are one a second per host, conditional wh
 """
 import argparse
 import html
+import base64
 import json
 import re
 import sqlite3
@@ -39,7 +40,7 @@ import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
-from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlparse, urlunparse
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlparse, urlunparse
 
 import requests
 
@@ -85,7 +86,7 @@ def connect(path=CRAWL_DB):
         conn.execute('alter table source add column backfill text')
     if 'episode_pages' not in {r[1] for r in conn.execute('pragma table_info(source)')}:
         conn.execute('alter table source add column episode_pages text')  # a page (or a template with {year}) that lists a podcast's episodes
-    for col in ('page_url text', 'page_tried integer'):  # an episode's own page, found from the show's site (null: not found / not tried; 1 found, 2 not)
+    for col in ('page_url text', 'page_tried integer', 'guid text'):  # guid: the feed's id for an episode, which pod.link links are built from; an episode's own page, found from the show's site (null: not found / not tried; 1 found, 2 not)
         if col.split()[0] not in {r[1] for r in conn.execute('pragma table_info(item)')}:
             conn.execute(f'alter table item add column {col}')
     if 'deepened' not in {r[1] for r in conn.execute('pragma table_info(item)')}:
@@ -468,10 +469,10 @@ def check_source(conn, src, session, matcher, log=print):
         if conn.execute('select 1 from item where url=?', (it['url'],)).fetchone():
             continue
         cur = conn.execute(
-            'insert into item (source_id, url, title, published, author, tags, excerpt, body_text, links, first_seen) '
-            'values (?,?,?,?,?,?,?,?,?,?)',
+            'insert into item (source_id, url, title, published, author, tags, excerpt, body_text, links, first_seen, guid) '
+            'values (?,?,?,?,?,?,?,?,?,?,?)',
             (src['source_id'], it['url'], it['title'], it['published'], it['author'], json.dumps(it['tags']),
-             it['excerpt'], it['body_text'], json.dumps(it['links']), iso(t)))
+             it['excerpt'], it['body_text'], json.dumps(it['links']), iso(t), it.get('guid') or None))
         match_item(conn, matcher, cur.lastrowid, it['title'], it['tags'], it['url'], it['body_text'] or it['excerpt'], it['links'], iso(t))
         new += 1
     dates = [r[0] for r in conn.execute('select published from item where source_id=?', (src['source_id'],))]
@@ -568,11 +569,19 @@ create table writing_source (
     slug text primary key, name text, kind text, home_url text, members_only integer, note text);
 create table writing (
     writing_id integer primary key, url text, title text, published text,
-    source text, source_slug text references writing_source(slug), source_kind text, members_only integer);
+    source text, source_slug text references writing_source(slug), source_kind text, members_only integer, listen_url text);
 create table writing_match (
     writing_id integer references writing(writing_id), artist_id integer, album_id integer, kind text, score real);
 create index writing_match_artist on writing_match(artist_id);
 """
+
+
+def listen_url(feed_url, guid):
+    """pod.link's page for one episode (a choice of podcast apps), from the feed's address and the episode's id; None without both."""
+    if not feed_url or not guid:
+        return None
+    b64 = lambda text: base64.urlsafe_b64encode(text.encode()).decode().rstrip('=')
+    return f'https://pod.link/{b64(feed_url)}/episode/{b64(guid)}'
 
 
 def slugify(name):
@@ -585,7 +594,7 @@ def publish(conn, birds_path=BIRDS_DB):
     marks = ','.join('?' * len(PUBLISH_KINDS))
     out_ids, stands_for = suppressed(conn)
     rows = conn.execute(
-        f"select i.item_id, coalesce(i.page_url, i.url) url, i.title, i.published, s.name source, s.kind source_kind, s.members_only, s.home_url, s.note, "
+        f"select i.item_id, coalesce(i.page_url, i.url) url, i.title, i.published, s.name source, s.kind source_kind, s.members_only, s.home_url, s.note, s.feed_url, i.guid, "
         f"m.artist_id, m.album_id, m.kind, m.score from match m join item i using (item_id) join source s using (source_id) "
         f"where m.status in ('auto','confirmed') and s.active=1 and s.kind in ({marks})", PUBLISH_KINDS).fetchall()
     rows = [dict(r) for r in rows]
@@ -610,9 +619,10 @@ def publish(conn, birds_path=BIRDS_DB):
                           (slug, r['source'], r['source_kind'], r['home_url'], r['members_only'], r['note']))
         if r['item_id'] not in seen:
             seen.add(r['item_id'])
-            birds.execute('insert into writing values (?,?,?,?,?,?,?,?)',
+            birds.execute('insert into writing values (?,?,?,?,?,?,?,?,?)',
                           (r['item_id'], r['url'], r['title'], (r['published'] or '')[:10] or None,
-                           r['source'], slug, r['source_kind'], r['members_only']))
+                           r['source'], slug, r['source_kind'], r['members_only'],
+                           listen_url(r['feed_url'], r['guid']) if r['source_kind'] == 'podcast' else None))
         birds.execute('insert into writing_match values (?,?,?,?,?)',
                       (r['item_id'], r['artist_id'], r['album_id'], r['kind'], r['score']))
     birds.commit()
@@ -1146,6 +1156,54 @@ def cmd_veto(args):
         print(f'dropped {dropped}; published {pieces_n} pieces / {matches_n} matches to {BIRDS_DB}')
 
 
+def fill_guids(conn, session, source=None, log=print):
+    """Episodes stored before we kept the feed's id for them: take it from the address where the feed's guid is the part after
+    '#', and for the rest read each podcast's feed once (a feed only goes back so far; older episodes stay without). -> number filled"""
+    q, params = "select * from source where active=1 and kind='podcast' and feed_url is not null", []
+    if source:
+        q += ' and name=?'
+        params.append(source)
+    filled = 0
+    for src in conn.execute(q + ' order by name', params).fetchall():
+        todo = conn.execute('select item_id, url, title, published from item where source_id=? and guid is null', (src['source_id'],)).fetchall()
+        if not todo:
+            continue
+        left = []
+        for it in todo:  # '#<guid>' is the guid, unless the feed had none and the title stood in
+            tail = unquote(it['url'].split('#', 1)[1]) if '#' in it['url'] else ''
+            if tail and tail != it['title']:
+                conn.execute('update item set guid=? where item_id=?', (tail, it['item_id']))
+                filled += 1
+            else:
+                left.append(it)
+        if left:
+            try:
+                resp = polite_get(src['feed_url'], {'User-Agent': USER_AGENT}, session)
+                resp.raise_for_status()
+                feed = parse_feed(resp.content, src['feed_url'])
+            except Exception as e:
+                log(f"  ! {src['name']}: {type(e).__name__}: {str(e)[:100]}")
+                continue
+            by_url = {f['url']: f['guid'] for f in feed if f['guid']}
+            by_title = {(f['title'], f['published']): f['guid'] for f in feed if f['guid']}
+            got = 0
+            for it in left:
+                g = by_url.get(it['url']) or by_title.get((it['title'], it['published']))
+                if g:
+                    conn.execute('update item set guid=? where item_id=?', (g, it['item_id']))
+                    got += 1
+            filled += got
+            log(f"  {src['name']}: {got} of {len(left)} found in its feed")
+        conn.commit()
+    conn.commit()
+    return filled
+
+
+def cmd_guids(args):
+    n = fill_guids(connect(), requests.Session(), args.source)
+    print(f'{n} episodes given their id' + ('; python writing.py publish puts the listen links on the site' if n else ''))
+
+
 def cmd_dedupe(args):
     conn = connect()
     n = merge_duplicates(conn)
@@ -1238,6 +1296,8 @@ HELP_SECTIONS = [
         ('deepen [--source NAME] [--pages N] [--minutes M]',
          'some feeds give only a teaser, so a name inside the article is never seen: read those pieces in full, newest first, and '
          'match again (run does 40 a source; raise N to drain a backlog)'),
+        ('guids [--source NAME]', "podcast episodes stored before we kept the feed's id for them: fill it in (one read of each feed), "
+                                  'so each gets its pod.link listen link; new ones have it already'),
         ('dedupe', 'merge an episode stored twice (a feed that gave its show page one time and its own page the next): same source, '
                    'title and date; what was decided about its matches is kept'),
         ('publish', 'copy the accepted matches into birdnest.db (run, backfill and review already do this)')]),
@@ -1331,6 +1391,9 @@ def main(argv=None):
     wy.add_argument('url')
     wy.add_argument('artist', nargs='?', help='an artist you expected it to match')
     wy.set_defaults(fn=cmd_why)
+    gd = sub.add_parser('guids', help="fill in the feed's id for stored podcast episodes (for the pod.link links)")
+    gd.add_argument('--source', help='only this source')
+    gd.set_defaults(fn=cmd_guids)
     sub.add_parser('dedupe', help='merge an episode stored twice (same source, title and date)').set_defaults(fn=cmd_dedupe)
     sub.add_parser('rematch', help='match everything stored again').set_defaults(fn=cmd_rematch)
     rp = sub.add_parser('report', help='what matched lately')

@@ -307,11 +307,12 @@ class History:
         if has('writing') and has('writing_match') and has('writing_source'):
             for r in con.execute("select slug, name, kind, home_url, members_only, note from writing_source"):
                 self.reading_sources[r['slug']] = dict(r)
-            for r in con.execute("""select w.writing_id, w.url, w.title, w.published, w.source, w.source_slug, w.members_only,
-                                           m.artist_id, m.album_id, m.kind
+            listen = 'w.listen_url' if 'listen_url' in {c[1] for c in con.execute('pragma table_info(writing)')} else 'null'
+            for r in con.execute(f"""select w.writing_id, w.url, w.title, w.published, w.source, w.source_slug, w.members_only,
+                                           {listen} as listen_url, m.artist_id, m.album_id, m.kind
                                     from writing_match m join writing w using (writing_id)
                                     order by w.published desc, w.writing_id desc"""):
-                piece = {k: r[k] for k in ('writing_id', 'url', 'title', 'published', 'source', 'source_slug', 'members_only', 'kind')}
+                piece = {k: r[k] for k in ('writing_id', 'url', 'title', 'published', 'source', 'source_slug', 'members_only', 'listen_url', 'kind')}
                 self.reading_by_artist[r['artist_id']].append(piece)
                 if r['album_id'] is not None:
                     self.reading_by_album[r['album_id']].append(piece)

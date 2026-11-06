@@ -951,3 +951,20 @@ def test_the_same_episode_under_two_addresses_is_one_item(tmp_path):
     assert writing.merge_duplicates(conn) == 1
     assert [tuple(r) for r in conn.execute('select item_id, url from item')] == [(1, 'https://p.example/ep/1')]
     assert {tuple(r) for r in conn.execute('select artist_id, status from match')} == {(7, 'confirmed'), (8, 'review')}
+
+
+def test_listen_links_and_filling_in_episode_ids(tmp_path):
+    # the address pod.link opened for the Popcast episode "Miranda Lambert on Mentoring Ella Langley..."
+    assert writing.listen_url('https://feeds.simplecast.com/W1rB_kgL', '7e67115c-db20-438f-8fa5-54ffb81bb015') == (
+        'https://pod.link/aHR0cHM6Ly9mZWVkcy5zaW1wbGVjYXN0LmNvbS9XMXJCX2tnTA/episode/N2U2NzExNWMtZGIyMC00MzhmLThmYTUtNTRmZmI4MWJiMDE1')
+    assert writing.listen_url('https://feeds.example/f', None) is None and writing.listen_url(None, 'g') is None
+    conn = writing.connect(str(tmp_path / 'c.db'))
+    conn.execute("insert into source (name, kind, feed_url, active) values ('Pod','podcast','https://p.example/feed',1)")
+    conn.execute("insert into item (source_id, url, title, published) values (1,'https://p.example/#abc-123','Shared page','2026-01-01T00:00:00Z')")
+    conn.execute("insert into item (source_id, url, title, published) values (1,'https://p.example/ep/2','Own page','2026-01-02T00:00:00Z')")
+    conn.execute("insert into item (source_id, url, title, published) values (1,'https://p.example/ep/3','Too old for the feed','2020-01-02T00:00:00Z')")
+    feed = b"""<rss version="2.0"><channel><item><title>Own page</title><link>https://p.example/ep/2</link><guid>g-2</guid>
+        <pubDate>Fri, 02 Jan 2026 00:00:00 +0000</pubDate><description>x</description></item></channel></rss>"""
+    session = type('S', (), {'get': lambda self, url, **kw: type('R', (), {'content': feed, 'status_code': 200, 'raise_for_status': lambda s: None})()})()
+    assert writing.fill_guids(conn, session, log=lambda *a: None) == 2
+    assert [r[0] for r in conn.execute('select guid from item order by item_id')] == ['abc-123', 'g-2', None]
