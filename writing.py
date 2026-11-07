@@ -435,6 +435,18 @@ def polite_get(url, headers, session):
         _last_hit[host] = time.monotonic()
 
 
+def claim_episode(conn, src, it):
+    """A podcast's episode whose page we already hold under another source (its website, read before the podcast was):
+    the episode is the podcast's. -> True if it was moved."""
+    if src['kind'] != 'podcast':
+        return False
+    row = conn.execute('select item_id, source_id from item where url=?', (it['url'],)).fetchone()
+    if not row or row['source_id'] == src['source_id']:
+        return False
+    conn.execute('update item set source_id=?, guid=coalesce(guid, ?) where item_id=?', (src['source_id'], it.get('guid') or None, row['item_id']))
+    return True
+
+
 def check_source(conn, src, session, matcher, log=print):
     """Fetch one source's feed, store new items, match them. -> number of new items."""
     t = now()
@@ -466,7 +478,7 @@ def check_source(conn, src, session, matcher, log=print):
         return 0
     new = 0
     for it in parsed:
-        if conn.execute('select 1 from item where url=?', (it['url'],)).fetchone():
+        if claim_episode(conn, src, it) or conn.execute('select 1 from item where url=?', (it['url'],)).fetchone():
             continue
         cur = conn.execute(
             'insert into item (source_id, url, title, published, author, tags, excerpt, body_text, links, first_seen, guid) '
@@ -1168,8 +1180,6 @@ def fill_guids(conn, session, source=None, log=print):
     filled = 0
     for src in conn.execute(q + ' order by name', params).fetchall():
         todo = conn.execute('select item_id, url, title, published from item where source_id=? and guid is null', (src['source_id'],)).fetchall()
-        if not todo:
-            continue
         left = []
         for it in todo:  # '#<guid>' is the guid, unless the feed had none and the title stood in
             tail = unquote(it['url'].split('#', 1)[1]) if '#' in it['url'] else ''
@@ -1178,14 +1188,18 @@ def fill_guids(conn, session, source=None, log=print):
                 filled += 1
             else:
                 left.append(it)
+        try:
+            resp = polite_get(src['feed_url'], {'User-Agent': USER_AGENT}, session)
+            resp.raise_for_status()
+            feed = parse_feed(resp.content, src['feed_url'])
+        except Exception as e:
+            log(f"  ! {src['name']}: {type(e).__name__}: {str(e)[:100]}")
+            continue
+        moved = sum(claim_episode(conn, src, f) for f in feed)
+        if moved:
+            log(f"  {src['name']}: {moved} episodes taken from the sources that held their pages")
+            filled += moved
         if left:
-            try:
-                resp = polite_get(src['feed_url'], {'User-Agent': USER_AGENT}, session)
-                resp.raise_for_status()
-                feed = parse_feed(resp.content, src['feed_url'])
-            except Exception as e:
-                log(f"  ! {src['name']}: {type(e).__name__}: {str(e)[:100]}")
-                continue
             by_url = {f['url']: f['guid'] for f in feed if f['guid']}
             by_title = {(f['title'], f['published']): f['guid'] for f in feed if f['guid']}
             got = 0

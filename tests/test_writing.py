@@ -1037,3 +1037,15 @@ def test_a_podcasts_archive_is_read_from_its_feed_not_its_website(monkeypatch):
     src = {'name': 'Pod', 'kind': 'podcast', 'home_url': 'https://site.example/', 'feed_url': 'https://pod.example/feed'}
     assert wb.page_feed(src, 'wp-json', 1, 3, lambda *a: None)[0] == 'paged'
     assert wb.page_feed(src, None, 1, 3, lambda *a: None)[0] == 'paged'
+
+
+def test_an_episode_whose_page_the_website_source_held_goes_to_the_podcast(tmp_path):
+    conn = writing.connect(str(tmp_path / 'c.db'))
+    conn.execute("insert into source (name, kind, feed_url, active) values ('Site','criticism','https://site.example/feed',1)")
+    conn.execute("insert into source (name, kind, feed_url, active) values ('Pod','podcast','https://pod.example/feed',1)")
+    conn.execute("insert into item (source_id, url, title, published) values (1,'https://site.example/2025/ep-1','Transmissions :: Someone','2025-09-24T13:00:00Z')")
+    feed = b"""<rss version="2.0"><channel><item><title>Transmissions :: Someone</title><link>https://site.example/2025/ep-1</link><guid>g-1</guid>
+        <pubDate>Wed, 24 Sep 2025 07:00:00 +0000</pubDate></item></channel></rss>"""
+    session = type('S', (), {'get': lambda self, url, **kw: type('R', (), {'content': feed, 'status_code': 200, 'raise_for_status': lambda s: None})()})()
+    writing.fill_guids(conn, session, log=lambda *a: None)
+    assert [tuple(r) for r in conn.execute('select source_id, guid from item')] == [(2, 'g-1')]

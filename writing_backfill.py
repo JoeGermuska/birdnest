@@ -367,6 +367,9 @@ def store_item(conn, matcher, source_id, it, stamp):
         if it.get('guid'):
             conn.execute('update item set guid=? where item_id=? and guid is null', (it['guid'], twin['item_id']))
         return False
+    if conn.execute('select kind from source where source_id=?', (source_id,)).fetchone()['kind'] == 'podcast' and writing.claim_episode(
+            conn, {'kind': 'podcast', 'source_id': source_id}, it):
+        return False
     cur = conn.execute('insert or ignore into item (source_id, url, title, published, author, tags, excerpt, body_text, '
                        'links, first_seen, guid) values (?,?,?,?,?,?,?,?,?,?,?)',
                        (source_id, it['url'], it['title'], it['published'], None, json.dumps(it['tags']), it['excerpt'],
