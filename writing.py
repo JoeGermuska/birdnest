@@ -141,7 +141,9 @@ def prune_skipped(conn, source=None, dry_run=False, log=print):
 
 
 def cmd_prune(args):
-    n = prune_skipped(connect(), args.source, args.dry_run)
+    conn = connect()
+    sync_sources(conn)  # so a skip list just added to the file counts
+    n = prune_skipped(conn, args.source, args.dry_run)
     print(f"{n} pages {'would be ' if args.dry_run else ''}removed" + ('; python writing.py publish takes them off the site' if n and not args.dry_run else ''))
 
 
