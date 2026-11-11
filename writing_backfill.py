@@ -179,7 +179,7 @@ def scan_source(src, matcher, done, max_sitemaps, known, log, seconds=SOURCE_SEC
                 continue
             n += 1
             url = canonical(loc)
-            if url in known or SKIP_PATH.search(url):
+            if url in known or SKIP_PATH.search(url) or writing.skipped(src, url):
                 continue
             ms = matcher.match(title='', url=url)
             if ms:
@@ -359,6 +359,8 @@ def page_feed(src, method, next_page, max_requests, log):
 def store_item(conn, matcher, source_id, it, stamp):
     """Insert an item (unless we have it) and match it. -> True if it was new. The same episode under another address
     (a feed that gave the show's page one time and the episode's the next) is not new: it takes the better address."""
+    if writing.skipped(conn.execute('select skip_paths from source where source_id=?', (source_id,)).fetchone(), it['url']):
+        return False
     twin = conn.execute('select item_id, url from item where source_id=? and title=? and published=?',
                         (source_id, it['title'], it['published'])).fetchone() if it['published'] else None
     if twin:

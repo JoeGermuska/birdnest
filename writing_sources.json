@@ -165,7 +165,8 @@
   "name": "Rhythm Passport",
   "home_url": "https://rhythmpassport.com",
   "feed_url": "https://rhythmpassport.com/feed/",
-  "kind": "criticism"
+  "kind": "criticism",
+  "skip": ["/wp-event/"]
  },
  {
   "name": "Folk Radio",
