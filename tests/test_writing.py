@@ -1090,3 +1090,36 @@ def test_a_contents_page_is_the_archive(tmp_path):
         ('http://s.example/perfect/harp.html', '20th Century Harp', 'Susann McDonald takes us to a better world'),
         ('http://s.example/perfect/folk.html', "60's British Folk", 'Obscurities'),
         ('http://s.example/perfect/bare.html', 'Bare', '')]
+
+
+def test_a_bare_name_only_inside_longer_capitalised_phrases_is_not_the_artist():
+    import writing_match as wm
+    inside = wm.only_inside_phrases
+    assert inside('He toured with Frank Turner and Lincoln Center staff, then Frank Turner again.', 'Turner') is True
+    assert inside('Turner announced a record. Frank Turner played too.', 'Turner') is False     # one bare mention
+    assert inside('We saw Nico play; Nico is great.', 'Nico') is False
+    assert inside('A review of Grouper, a good one.', 'Grouper') is False
+    assert inside('Today Low announced it.', 'Low') is False                                       # a sentence start tells nothing
+    assert inside('nothing here', 'Turner') is None
+    assert inside('the Inner Spirit, again Inner Spirit', 'Spirit') is True
+    assert wm.band_of('nick cave', 'nick cave and the bad seeds')
+
+
+def test_a_group_sharing_a_persons_first_name_is_not_crowded_in_with_them():
+    c = sqlite3.connect(':memory:')
+    c.executescript("""create table artist (artist_id integer, name text, spotify_id text);
+        create table album (album_id integer, name text); create table album_artist (album_id integer, artist_id integer);
+        create table track (track_id integer, name text); create table track_artist (track_id integer, artist_id integer);
+        create table mb_artist (artist_id integer, mbid text, type text); create table artist_link (artist_id integer, source text, url text);
+        insert into artist values (1, 'Blaze', null), (2, 'Blaze Foley', null), (3, 'Santana', null), (4, 'Carlos Santana', null);
+        insert into mb_artist values (1, 'blaze', 'Group'), (2, 'foley', 'Person'), (3, 'santana-band', 'Group'), (4, 'carlos', 'Person');""")
+    m = Matcher(c, words=set())
+    ids = lambda ms: {x['artist_id'] for x in ms}
+    assert ids(m.match(title='Blaze Foley tribute')) == {2}                 # the house group is somebody else
+    assert ids(m.match(title='Carlos Santana tribute')) == {3, 4}           # a group named for a person's surname is still both
+
+
+def test_a_name_set_off_in_the_title_is_not_dropped_for_the_phrases_in_the_text():
+    import writing_match as wm
+    assert wm.named_apart('Episode 125: R.E.M.', 'R.E.M.') and wm.named_apart('Album Review: Lindstrøm – Everyone Else', 'Lindstrøm')
+    assert wm.named_apart('Nico', 'Nico') and not wm.named_apart('Nico Muhly on tour', 'Nico') and not wm.named_apart('Frank Turner and friends', 'Turner')

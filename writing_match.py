@@ -108,6 +108,35 @@ def band_of(short, long):
 TOO_COMMON = {'and', 'the', 'of', 'a', 'an', 'in', 'on', 'to', 'for', 'with', 'by', 'at', 'various', 'artists'}
 
 
+PHRASE_STOP = {'the', 'a', 'an', 'and', 'of', 'in', 'on', 'at', 'for', 'with', 'to', 'by', 'from', 'is', 'as', 'that', 'this', 'but', 'or', 'it',
+               '&', 'his', 'her', 'their', 'our', 'my', 'its', 'if', 'when', 'while', 'after', 'before', 'also', 'both', 'not', 'now', 'then',
+               'so', 'than', 'be', 'are', 'was', 'were', 'has', 'have', 'had', 'who', 'which', 'new', 'one'}
+CAPITALISED = re.compile(r"^[A-Z][\w'’.-]*$")
+
+
+def only_inside_phrases(text, name):
+    """Does a one-word name occur in `text` only as part of a longer capitalised phrase ('Frank Turner', 'Lincoln Center', 'Inner
+    Spirit')? None if it doesn't occur. Read it in running text, not a Title Case headline, where every word is capitalised; a
+    capitalised word that only starts a sentence tells nothing. Against the matches decided by hand: 8 confirmed to 260 rejected."""
+    found = list(re.finditer(r'(?<!\w)' + re.escape(name) + r'(?!\w)', text))
+    if not found:
+        return None
+    for m in found:
+        pre, post = re.search(r"([\w'’.-]+) $", text[:m.start()]), re.match(r" ([\w'’.-]+)", text[m.end():])
+        before = bool(pre and CAPITALISED.match(pre.group(1)) and pre.group(1).lower() not in PHRASE_STOP
+                      and text[:pre.start()].rstrip()[-1:] not in ('', '.', '!', '?', ':', '"', '“', '”'))
+        after = bool(post and CAPITALISED.match(post.group(1)) and post.group(1).lower() not in PHRASE_STOP)
+        if not (before or after):
+            return False
+    return True
+
+
+def named_apart(title, name):
+    """Does the title set the name off on its own ('Episode 125: R.E.M.', 'Lindstrøm – Everyone Else...', or the whole title)?"""
+    sep = r'[:–—|/]|\s-\s'
+    return bool(re.search(r'(?:^|' + sep + r')\s*' + re.escape(name) + r'\s*(?:' + sep + r'|$)', title or ''))
+
+
 class Matcher:
     def __init__(self, conn, words=None):
         """conn: a sqlite3 connection to birdnest.db. words: common English words, for spotting ambiguous names."""
@@ -188,7 +217,13 @@ class Matcher:
     def _related(self, a, b, short_key=None):
         """One musician as far as a reader is concerned: two rows for the same person, or a group named for a person
         ('Santana' and 'Carlos Santana'), so a piece about either is about both."""
-        return self._same_musician(a, b) or (self.mb_type.get(a) == 'Group' and self.mb_type.get(b) == 'Person')
+        return self._same_musician(a, b) or (self.mb_type.get(a) == 'Group' and self.mb_type.get(b) == 'Person' and self._surname_of(a, b))
+
+    def _surname_of(self, group, person):
+        """Is the group's name the person's surname ('Santana', 'Carlos Santana')? A group sharing the person's FIRST name
+        (Blaze, Rufus, Cola) is somebody else: a piece naming 'Blaze Foley' is not about the house group Blaze."""
+        g, p = norm(self.names.get(group, '')), norm(self.names.get(person, ''))
+        return bool(g) and (g == p or p.endswith(' ' + g))
 
     def _rivals(self, short_key, long_key):
         """Could the artists named `long_key` crowd out those named `short_key`? Not when they're one musician."""
@@ -292,6 +327,13 @@ class Matcher:
                 add(aid, name_key, 'body_pair' if pair else 'body_long' if long_name else 'body', pair, strict=True)
         for aid in self._links(links):
             sig[aid]['link'] = SCORES[('link', False)]
+        # a one-word name that the running text only ever shows inside longer capitalised phrases ('Frank Turner') isn't the artist (unless
+        # the address names it: a slug is exact)
+        if body:
+            for a, ka in key_of.items():
+                if a in sig and len(self.names.get(a, '').split()) == 1 and not set(sig[a]) & (PAIR_SIGNALS | {'link', 'tag', 'slug'}) \
+                        and not any(self._related(a, b) for b in sig if b != a) and not named_apart(title, self.names[a]) and only_inside_phrases(body, self.names[a]):
+                    del sig[a]
         # a name that sits inside a longer artist's name found in the same piece ('Margaret' in a piece naming 'Gia
         # Margaret') is that longer name's: later 'Margaret's mean her. Only an album, track or link brings it back.
         keep = PAIR_SIGNALS | {'link'}
