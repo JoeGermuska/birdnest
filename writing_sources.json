@@ -272,7 +272,8 @@
   "name": "OffBeat Magazine",
   "home_url": "https://www.offbeat.com",
   "feed_url": "https://www.offbeat.com/feed/",
-  "kind": "criticism"
+  "kind": "criticism",
+  "skip": ["/events/"]
  },
  {
   "name": "The Austin Chronicle",
