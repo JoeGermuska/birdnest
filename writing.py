@@ -385,9 +385,22 @@ def parse_date(s):
     return iso(d.astimezone(timezone.utc))
 
 
+def mend_xml(data):
+    """Repair what a hand-written feed gets wrong in its titles and descriptions: stray tags go, a bare '&' or '<' and the
+    entities XML lacks become text."""
+    def fix(m):
+        text = re.sub(rb'<[^>]*>', b'', m.group(2))
+        text = re.sub(rb'&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)', b'&amp;', text)
+        return b'<' + m.group(1) + b'>' + text.replace(b'<', b'&lt;') + b'</' + m.group(1) + b'>'
+    return re.sub(rb'<(title|description)>(?!\s*<!\[CDATA\[)(.*?)</\1>', fix, data, flags=re.S)
+
+
 def parse_feed(data, base=''):
     """RSS 2.0 or Atom bytes -> [{url, title, published, author, tags, excerpt, body_text, links}]."""
-    root = ET.fromstring(data)
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError:  # a hand-written feed (Perfect Sound Forever): bare '&' and '<', stray HTML tags, HTML-only entities like &eacute;
+        root = ET.fromstring(mend_xml(data))
     items = []
     for e in root.iter():
         tag = e.tag.split('}')[-1]

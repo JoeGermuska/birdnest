@@ -675,5 +675,13 @@
   "home_url": "https://robertchristgau.substack.com",
   "feed_url": "https://robertchristgau.substack.com/feed",
   "kind": "criticism"
+ },
+ {
+  "name": "Perfect Sound Forever",
+  "home_url": "https://www.furious.com/perfect/",
+  "feed_url": "https://www.furious.com/perfect/feed.xml",
+  "kind": "essay",
+  "backfill": "none",
+  "note": "Hand-written feed with stray '&', '<' and tags (mend_xml reads it anyway); no dates; robots.txt asks for a 30 s crawl delay, so no archive reading."
  }
 ]
