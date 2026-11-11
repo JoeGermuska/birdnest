@@ -88,6 +88,8 @@ def connect(path=CRAWL_DB):
         conn.execute('alter table source add column episode_pages text')  # a page (or a template with {year}) that lists a podcast's episodes
     if 'skip_paths' not in {r[1] for r in conn.execute('pragma table_info(source)')}:
         conn.execute('alter table source add column skip_paths text')  # JSON list of path prefixes whose pages are never stored (event listings...)
+    if 'index_pages' not in {r[1] for r in conn.execute('pragma table_info(source)')}:
+        conn.execute('alter table source add column index_pages text')  # JSON list of contents pages whose links are the archive (backfill 'index')
     for col in ('page_url text', 'page_tried integer', 'guid text'):  # guid: the feed's id for an episode, which pod.link links are built from; an episode's own page, found from the show's site (null: not found / not tried; 1 found, 2 not)
         if col.split()[0] not in {r[1] for r in conn.execute('pragma table_info(item)')}:
             conn.execute(f'alter table item add column {col}')
@@ -105,13 +107,14 @@ def sync_sources(conn, path=SOURCES_FILE):
     for s in wanted:
         names.add(s['name'])
         row = (s['name'], s.get('home_url'), s.get('feed_url'), s.get('kind', 'criticism'), int(s.get('members_only', False)),
-               int(s.get('roundup', False)), s.get('note'), s.get('backfill', 'sitemap'), s.get('episode_pages'), json.dumps(s['skip']) if s.get('skip') else None)
+               int(s.get('roundup', False)), s.get('note'), s.get('backfill', 'sitemap'), s.get('episode_pages'), json.dumps(s['skip']) if s.get('skip') else None,
+               json.dumps(s['index']) if s.get('index') else None)
         if conn.execute('select 1 from source where name=?', (s['name'],)).fetchone():
-            conn.execute('update source set home_url=?, feed_url=?, kind=?, members_only=?, roundup=?, note=?, backfill=?, episode_pages=?, skip_paths=? '
+            conn.execute('update source set home_url=?, feed_url=?, kind=?, members_only=?, roundup=?, note=?, backfill=?, episode_pages=?, skip_paths=?, index_pages=? '
                          'where name=?', row[1:] + (s['name'],))
         else:
-            conn.execute('insert into source (name, home_url, feed_url, kind, members_only, roundup, note, backfill, episode_pages, skip_paths, added_at) '
-                         'values (?,?,?,?,?,?,?,?,?,?,?)', row + (iso(now()),))
+            conn.execute('insert into source (name, home_url, feed_url, kind, members_only, roundup, note, backfill, episode_pages, skip_paths, index_pages, added_at) '
+                         'values (?,?,?,?,?,?,?,?,?,?,?,?)', row + (iso(now()),))
     for (name,) in conn.execute('select name from source').fetchall():
         if name not in names:
             conn.execute('update source set active=0 where name=?', (name,))

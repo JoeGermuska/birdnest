@@ -1075,3 +1075,18 @@ def test_a_feed_with_a_bare_ampersand_is_still_read():
         <item><title>EARLY RADIO<</title><link>http://s.example/radio.html</link></item></channel></rss>"""
     items = writing.parse_feed(feed, 'http://s.example/feed.xml')
     assert [i['title'] for i in items] == ['BOB BERT', 'EARLY RADIO<'] and 'Pussy & Solo Work & more' in items[0]['excerpt']
+
+
+def test_a_contents_page_is_the_archive(tmp_path):
+    import writing_backfill as wb
+    raw = """<table><tr><td><P><img src="n.gif"><a href="harp.html">20th Century Harp</a>
+        <br>Susann McDonald takes us to a <I>better</I> world
+        <P><a href="folk.html">60's British Folk</a><br>Obscurities
+        <P><a href="folk.html">60's British Folk</a><br>again
+        <P><a href="interviews.html">INTERVIEWS</a><P><a href="links.html">LINKS</a><P><a href="https://x.example/out.html">elsewhere</a>
+        <P><a href="bare.html">Bare</a></td></tr></table>"""
+    got = wb.parse_index(raw, 'http://s.example/perfect/articles.html', {'http://s.example/perfect/interviews.html'})
+    assert [(i['url'], i['title'], i['excerpt']) for i in got] == [
+        ('http://s.example/perfect/harp.html', '20th Century Harp', 'Susann McDonald takes us to a better world'),
+        ('http://s.example/perfect/folk.html', "60's British Folk", 'Obscurities'),
+        ('http://s.example/perfect/bare.html', 'Bare', '')]

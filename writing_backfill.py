@@ -356,6 +356,53 @@ def page_feed(src, method, next_page, max_requests, log):
     return ('none', 1, False, items) if failed else ('none', 1, True, items)
 
 
+INDEX_LINK = re.compile(r'<a\s[^>]*href=["\']([\w\-]+\.html?)["\'][^>]*>(.*?)</a>(.*?)(?=<a\s|<p|<tr|<td|</td|</table|$)', re.I | re.S)
+
+
+def parse_index(raw, page_url, skip=()):
+    """A hand-made contents page -> [{url, title, excerpt...}]: each link to a page in the same folder, its text as the title and
+    what follows it (up to the next link or paragraph) as a blurb. Links back to the contents pages themselves are not entries."""
+    out, seen = [], set()
+    for href, text, rest in INDEX_LINK.findall(raw):
+        url = canonical(urljoin(page_url, href))
+        title = writing.plain(text)
+        blurb = writing.plain(rest)[:writing.EXCERPT_CHARS]
+        if url in seen or url in skip or not title or href.lower() in ('index.html', 'index.htm') or (title.isupper() and not blurb):  # LINKS, SUBMIT...
+            continue
+        seen.add(url)
+        out.append({'url': url, 'title': title, 'published': None, 'tags': [], 'excerpt': blurb, 'body_text': blurb, 'links': []})
+    return out
+
+
+def read_index(src, next_page, max_requests, log):
+    """Phase C for a site whose archive is a few contents pages (Perfect Sound Forever): read the ones not yet read, a request each.
+    -> ('index', next_page, done, items); next_page counts the pages read."""
+    session = requests.Session()
+    pages = json.loads(dict(src).get('index_pages') or '[]')
+    items, said, n = [], False, next_page or 0
+    for url in pages[n:n + max_requests]:
+        try:
+            if not allowed(url, session):
+                log(f"  {src['name']}: robots.txt disallows {url}")
+                n += 1
+                continue
+            said = note_delay(src, url, log, said)
+            r = polite(url, session)
+            r.raise_for_status()
+            raw = r.content.decode(r.encoding if r.encoding and r.encoding.lower() != 'iso-8859-1' else 'latin-1', 'replace')
+            got = parse_index(raw, url, {canonical(u) for u in pages})
+            log(f"  {src['name']}: {len(got)} pieces listed on {url}")
+            items += got
+            n += 1
+        except Throttled as e:
+            log(f"  ! {src['name']}: {e}; leaving it for now")
+            break
+        except Exception as e:
+            log(f"  ! {src['name']}: {url}: {type(e).__name__}: {str(e)[:80]}")
+            break
+    return 'index', n, n >= len(pages), items
+
+
 def store_item(conn, matcher, source_id, it, stamp):
     """Insert an item (unless we have it) and match it. -> True if it was new. The same episode under another address
     (a feed that gave the show's page one time and the episode's the next) is not new: it takes the better address."""
@@ -667,14 +714,15 @@ def resolve_episodes(conn, sources, pages=40, workers=4, seconds=SOURCE_SECONDS,
 def backfill(conn, matcher, sources, max_sitemaps=15, max_pages=50, feed_requests=5, workers=4, seconds=SOURCE_SECONDS, log=print):
     conn.executescript(SCHEMA)
     started = iso(now())
-    by_feed = [s for s in sources if (s['backfill'] or 'sitemap') == 'feed']
+    by_feed = [s for s in sources if (s['backfill'] or 'sitemap') in ('feed', 'index')]
     by_map = [s for s in sources if s not in by_feed and s['backfill'] != 'none']  # 'none': single pages, no archive
     new = 0
     # phase C: sources without sitemaps, a few requests each
     state = {r['source_id']: r for r in conn.execute('select * from backfill_feed')}
     with ThreadPoolExecutor(workers) as ex:
-        futs = {s['source_id']: ex.submit(page_feed, s, (state.get(s['source_id']) or {'method': None})['method'],
-                                          (state.get(s['source_id']) or {'next_page': 1})['next_page'], feed_requests, log)
+        futs = {s['source_id']: ex.submit(read_index, s, (state.get(s['source_id']) or {'next_page': 0})['next_page'], feed_requests, log) if s['backfill'] == 'index'
+                else ex.submit(page_feed, s, (state.get(s['source_id']) or {'method': None})['method'],
+                               (state.get(s['source_id']) or {'next_page': 1})['next_page'], feed_requests, log)
                 for s in by_feed if not (state.get(s['source_id']) and state[s['source_id']]['done'])}
         for s in by_feed:
             if s['source_id'] not in futs:
