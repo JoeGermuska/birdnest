@@ -1035,3 +1035,11 @@ def test_a_sources_skip_list_keeps_listings_out_and_prunes_what_is_stored(tmp_pa
     assert writing.prune_skipped(conn, dry_run=True, log=lambda *a: None) == 1 and conn.execute('select count(*) from item').fetchone()[0] == 2
     assert writing.prune_skipped(conn, log=lambda *a: None) == 1
     assert [r[0] for r in conn.execute('select url from item')] == ['https://site.example/review/x']
+
+
+def test_a_feed_with_a_bare_ampersand_is_still_read():
+    feed = b"""<?xml version="1.0"?><rss version="2.0"><channel><item><title>BOB BERT</a></font></title><link>http://s.example/bob.html</link>
+        <description>Interview- Of Sonics, Pussy & Solo Work &amp; more &#8212; &eacute;</description></item>
+        <item><title>EARLY RADIO<</title><link>http://s.example/radio.html</link></item></channel></rss>"""
+    items = writing.parse_feed(feed, 'http://s.example/feed.xml')
+    assert [i['title'] for i in items] == ['BOB BERT', 'EARLY RADIO<'] and 'Pussy & Solo Work & more' in items[0]['excerpt']
