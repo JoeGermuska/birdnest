@@ -22,7 +22,7 @@ Flask site for Conference of the Birds (deployed at birdsconferring.fly.dev).
 
 ## Music writing (Reading)
 
-- An index of music writing from the feeds in `writing_sources.json`, matched to artists and albums: `writing.py` (run `python writing.py help`), `writing_match.py` (matching), `writing_backfill.py` (gentle archive reading), `refresh_writing.py` (the weekly script). Crawl state is in `writing_crawl.db`: local, gitignored, never deploy it. What's published goes into `birdnest.db` (tables `writing`, `writing_source`, `writing_match`: titles, dates and links only) and shows at `/reading`, `/reading/<slug>`, Rankings > Publications and "Further reading" on artist and album pages.
+- An index of music writing from the feeds in `writing_sources.json`, matched to artists and albums: `writing.py` (run `python writing.py help`), `writing_match.py` (matching), `writing_backfill.py` (gentle archive reading), `refresh_writing.py` (the weekly script); `review_web.py` is a local-only page for batch review: `python writing.py review --web`). Crawl state is in `writing_crawl.db`: local, gitignored, never deploy it. What's published goes into `birdnest.db` (tables `writing`, `writing_source`, `writing_match`: titles, dates and links only) and shows at `/reading`, `/reading/<slug>`, Rankings > Publications and "Further reading" on artist and album pages.
 - Be gentle with other people's servers: keep the backfill's defaults (2 s between requests per host, small budgets, stop on 429/503, respect robots.txt); a test pins them. No email in the User-Agent.
 - Design, rules and open items: `notes/reading.md`. Tests: `tests/test_writing.py`.
 

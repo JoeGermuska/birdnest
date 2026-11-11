@@ -65,6 +65,7 @@ Rules that came out of reading real results:
 ## Deciding by hand
 
 - `writing.py review` walks the borderline matches, biggest piles first, with each artist described (Wikidata's short description, else MusicBrainz's type, country and year, plus how many shows): `y` it's about them (confirmed, published), `n` no (rejected for good), `x` never match this artist on the name alone (a veto), `s` skip, `o` open, `q` quit. Rejected and confirmed verdicts survive any re-match.
+- `writing.py review --web` (`review_web.py`) is the same queue as a local page for batches: a regular expression over title, address, source, signals or the text around the name, results grouped by artist with a snippet, check rows (or a whole artist) and confirm or reject, a veto button, and Publish. Local only: a separate Flask app on 127.0.0.1 that `app.py` never imports.
 - `writing.py veto ARTIST` (also by id for namesakes: `veto 981`): `--dry-run`, `--force`, `--interactive` (piece by piece, `n` keeps a piece for good), `--all` (drop even matches with an album or link behind them). `unveto` undoes it.
 - `writing.py hide URL` keeps one piece off the site (junk, not writing); `unhide` brings it back.
 

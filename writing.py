@@ -1354,6 +1354,9 @@ def cmd_duplicates(args):
 
 
 def cmd_review(args):
+    if args.web:
+        import review_web
+        return review_web.main()
     conn, birds = connect(), sqlite3.connect(BIRDS_DB)
     names = {a: n for a, n in birds.execute('select artist_id, name from artist')}
     same = {}
@@ -1417,8 +1420,10 @@ HELP_SECTIONS = [
         ('why URL [ARTIST]', 'one piece: the text we hold, what it matched, what the matcher says now, and whether an artist you '
                              'expected to see is in our data and in that text')]),
     ('Deciding:', [
-        ('review [--artist NAME] [--list]', "go through the borderline matches: y it's about them, n it isn't, x never match this "
-                                            'artist on the name alone, s skip, o open the piece, q quit (--list just prints them)'),
+        ('review [--artist NAME] [--list] [--web]', "go through the borderline matches: y it's about them, n it isn't, x never match this "
+                                                    'artist on the name alone, s skip, o open the piece, q quit (--list just prints them; '
+                                                    '--web opens a local page for batches: filter with a regular expression, confirm or reject '
+                                                    'what shows)'),
         ('veto ARTIST [-n|-f|-i] [--all]',
          "an artist's name alone never matches (a 'Dillinger' who isn't The Dillinger Escape Plan): drops their matches that rest on "
          "the name, for good, after asking. -n (--dry-run) only lists them, -f (--force) doesn't ask, -i (--interactive) goes piece "
@@ -1562,6 +1567,7 @@ def main(argv=None):
     rv.add_argument('--limit', type=int, default=0, help='only this many (default: all)')
     rv.add_argument('--artist', help='only matches for artists whose name contains this')
     rv.add_argument('--list', action='store_true', help='just list them, no questions')
+    rv.add_argument('--web', action='store_true', help='a local page for batches: filter with a regular expression, confirm or reject the lot')
     rv.set_defaults(fn=cmd_review)
     args = p.parse_args(argv)
     (getattr(args, 'fn', None) or cmd_help)(args)  # no command: the help

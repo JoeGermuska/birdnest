@@ -1,5 +1,6 @@
 """The music-writing index: matching pieces to artists and albums, and reading feeds. Offline, no network."""
 import json
+import re
 import sqlite3
 
 import pytest
@@ -1123,3 +1124,45 @@ def test_a_name_set_off_in_the_title_is_not_dropped_for_the_phrases_in_the_text(
     import writing_match as wm
     assert wm.named_apart('Episode 125: R.E.M.', 'R.E.M.') and wm.named_apart('Album Review: Lindstrøm – Everyone Else', 'Lindstrøm')
     assert wm.named_apart('Nico', 'Nico') and not wm.named_apart('Nico Muhly on tour', 'Nico') and not wm.named_apart('Frank Turner and friends', 'Turner')
+
+
+def _review_web_fixture(tmp_path):
+    import review_web
+    birds = sqlite3.connect(':memory:')
+    birds.execute('create table artist (artist_id integer, name text)')
+    birds.executemany('insert into artist values (?,?)', [(7, 'Cave'), (8, 'Blaze')])
+    conn = writing.connect(str(tmp_path / 'c.db'))
+    conn.execute("insert into source (source_id, name, feed_url, kind) values (1, 's', 'u', 'criticism')")
+    for item_id, artist, title, body in [(1, 7, 'Lincoln Center nights', 'We went to Lincoln Center, near a cave.'),
+                                         (2, 7, 'Other', 'Cave said so'), (3, 8, 'Blaze on', 'a Blaze of glory')]:
+        conn.execute('insert into item (item_id, source_id, url, title, body_text, published) values (?,1,?,?,?,?)',
+                     (item_id, f'https://ex.com/{item_id}', title, body, '2026-10-01'))
+        conn.execute("insert into match values (?,?,null,0.5,'mentions','body','review','t')", (item_id, artist))
+    return review_web, conn, birds
+
+
+def test_review_page_filters_by_regex_and_groups_by_artist(tmp_path):
+    review_web, conn, birds = _review_web_fixture(tmp_path)
+    rows = review_web.queue_rows(conn, birds)
+    assert [(g['name'], g['count']) for g in review_web.grouped(rows)] == [('Cave', 2), ('Blaze', 1)]
+    assert [r['item_id'] for r in review_web.search(rows, r'Lincoln\s+Center', 'text')] == [1]
+    assert [r['item_id'] for r in review_web.search(rows, r'other', 'title')] == [2]  # case-insensitive
+    assert [r['item_id'] for r in review_web.search(rows, '', artist='blaze')] == [3]
+    with pytest.raises(re.error):
+        review_web.search(rows, '(')
+    assert 'near a cave' in review_web.snippet(rows[0]['text'], 'Cave')
+
+
+def test_review_page_decisions_and_api(tmp_path):
+    review_web, conn, birds = _review_web_fixture(tmp_path)
+    client = review_web.create_app(conn, birds).test_client()
+    d = client.get('/api/queue?q=Lincoln&field=text').get_json()
+    assert d['total'] == 1 and d['groups'][0]['rows'][0]['snippet'].startswith('We went to Lincoln Center')
+    assert 'error' in client.get('/api/queue?q=(').get_json()
+    assert client.post('/api/decide', json={'pairs': [[1, 7]], 'status': 'rejected'}).get_json() == {'changed': 1}
+    assert client.post('/api/decide', json={'pairs': [[1, 7]], 'status': 'confirmed'}).get_json() == {'changed': 0}  # already decided
+    assert client.post('/api/decide', json={'pairs': [[3, 8]], 'status': 'bogus'}).status_code == 400
+    assert dict(conn.execute('select item_id, status from match')) == {1: 'rejected', 2: 'review', 3: 'review'}
+    client.post('/api/veto', json={'artist_id': 8})
+    assert conn.execute('select count(*) from artist_veto where artist_id=8').fetchone()[0] == 1
+    assert client.get('/').status_code == 200
