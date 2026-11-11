@@ -1017,3 +1017,21 @@ def test_an_episode_whose_page_the_website_source_held_goes_to_the_podcast(tmp_p
     session = type('S', (), {'get': lambda self, url, **kw: type('R', (), {'content': feed, 'status_code': 200, 'raise_for_status': lambda s: None})()})()
     writing.fill_guids(conn, session, log=lambda *a: None)
     assert [tuple(r) for r in conn.execute('select source_id, guid from item')] == [(2, 'g-1')]
+
+
+def test_a_sources_skip_list_keeps_listings_out_and_prunes_what_is_stored(tmp_path):
+    import writing_backfill as wb
+    sources = tmp_path / 's.json'
+    sources.write_text(json.dumps([{'name': 'Site', 'kind': 'criticism', 'feed_url': 'https://site.example/feed', 'skip': ['/wp-event/']}]))
+    conn = writing.connect(str(tmp_path / 'c.db'))
+    writing.sync_sources(conn, str(sources))
+    src = conn.execute('select * from source').fetchone()
+    assert writing.skipped(src, 'https://site.example/wp-event/gig-1') and not writing.skipped(src, 'https://site.example/review/x')
+    assert writing.skipped(src, 'https://site.example/wp-events-of-note') is False
+    conn.executescript(wb.SCHEMA)
+    assert wb.store_item(conn, None, 1, {'url': 'https://site.example/wp-event/gig-1', 'title': 'Gig', 'published': None}, 'x') is False
+    for u in ('https://site.example/wp-event/gig-2', 'https://site.example/review/x'):
+        conn.execute("insert into item (source_id, url, title) values (1,?,'t')", (u,))
+    assert writing.prune_skipped(conn, dry_run=True, log=lambda *a: None) == 1 and conn.execute('select count(*) from item').fetchone()[0] == 2
+    assert writing.prune_skipped(conn, log=lambda *a: None) == 1
+    assert [r[0] for r in conn.execute('select url from item')] == ['https://site.example/review/x']

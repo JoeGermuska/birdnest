@@ -86,6 +86,8 @@ def connect(path=CRAWL_DB):
         conn.execute('alter table source add column backfill text')
     if 'episode_pages' not in {r[1] for r in conn.execute('pragma table_info(source)')}:
         conn.execute('alter table source add column episode_pages text')  # a page (or a template with {year}) that lists a podcast's episodes
+    if 'skip_paths' not in {r[1] for r in conn.execute('pragma table_info(source)')}:
+        conn.execute('alter table source add column skip_paths text')  # JSON list of path prefixes whose pages are never stored (event listings...)
     for col in ('page_url text', 'page_tried integer', 'guid text'):  # guid: the feed's id for an episode, which pod.link links are built from; an episode's own page, found from the show's site (null: not found / not tried; 1 found, 2 not)
         if col.split()[0] not in {r[1] for r in conn.execute('pragma table_info(item)')}:
             conn.execute(f'alter table item add column {col}')
@@ -103,17 +105,44 @@ def sync_sources(conn, path=SOURCES_FILE):
     for s in wanted:
         names.add(s['name'])
         row = (s['name'], s.get('home_url'), s.get('feed_url'), s.get('kind', 'criticism'), int(s.get('members_only', False)),
-               int(s.get('roundup', False)), s.get('note'), s.get('backfill', 'sitemap'), s.get('episode_pages'))
+               int(s.get('roundup', False)), s.get('note'), s.get('backfill', 'sitemap'), s.get('episode_pages'), json.dumps(s['skip']) if s.get('skip') else None)
         if conn.execute('select 1 from source where name=?', (s['name'],)).fetchone():
-            conn.execute('update source set home_url=?, feed_url=?, kind=?, members_only=?, roundup=?, note=?, backfill=?, episode_pages=? '
+            conn.execute('update source set home_url=?, feed_url=?, kind=?, members_only=?, roundup=?, note=?, backfill=?, episode_pages=?, skip_paths=? '
                          'where name=?', row[1:] + (s['name'],))
         else:
-            conn.execute('insert into source (name, home_url, feed_url, kind, members_only, roundup, note, backfill, episode_pages, added_at) '
-                         'values (?,?,?,?,?,?,?,?,?,?)', row + (iso(now()),))
+            conn.execute('insert into source (name, home_url, feed_url, kind, members_only, roundup, note, backfill, episode_pages, skip_paths, added_at) '
+                         'values (?,?,?,?,?,?,?,?,?,?,?)', row + (iso(now()),))
     for (name,) in conn.execute('select name from source').fetchall():
         if name not in names:
             conn.execute('update source set active=0 where name=?', (name,))
     conn.commit()
+
+
+def skipped(src, url):
+    """True if the source's `skip` list in writing_sources.json (path prefixes, e.g. '/wp-event/') covers this address."""
+    prefixes = json.loads(dict(src).get('skip_paths') or '[]')
+    path = urlparse(url).path
+    return any(path.startswith(p) for p in prefixes)
+
+
+def prune_skipped(conn, source=None, dry_run=False, log=print):
+    """Delete the stored items (and their matches) that a source's skip list now covers. -> number removed"""
+    removed = 0
+    for src in conn.execute("select * from source where skip_paths is not null" + (' and name=?' if source else ''), (source,) if source else ()).fetchall():
+        ids = [r['item_id'] for r in conn.execute('select item_id, url from item where source_id=?', (src['source_id'],)) if skipped(src, r['url'])]
+        log(f"  {src['name']}: {len(ids)} stored pages under {', '.join(json.loads(src['skip_paths']))}")
+        if not dry_run:
+            for i in ids:
+                conn.execute('delete from match where item_id=?', (i,))
+                conn.execute('delete from item where item_id=?', (i,))
+        removed += len(ids)
+    conn.commit()
+    return removed
+
+
+def cmd_prune(args):
+    n = prune_skipped(connect(), args.source, args.dry_run)
+    print(f"{n} pages {'would be ' if args.dry_run else ''}removed" + ('; python writing.py publish takes them off the site' if n and not args.dry_run else ''))
 
 
 # ---- adding and removing sources
@@ -478,7 +507,7 @@ def check_source(conn, src, session, matcher, log=print):
         return 0
     new = 0
     for it in parsed:
-        if claim_episode(conn, src, it) or conn.execute('select 1 from item where url=?', (it['url'],)).fetchone():
+        if skipped(src, it['url']) or claim_episode(conn, src, it) or conn.execute('select 1 from item where url=?', (it['url'],)).fetchone():
             continue
         cur = conn.execute(
             'insert into item (source_id, url, title, published, author, tags, excerpt, body_text, links, first_seen, guid) '
@@ -1361,6 +1390,8 @@ HELP_SECTIONS = [
          "a podcast source that took in its website's posts: the show's feed says which are episodes, the rest move to the site's own source"),
         ('dedupe', 'merge an episode stored twice (a feed that gave its show page one time and its own page the next): same source, '
                    'title and date; what was decided about its matches is kept'),
+        ('prune [--source NAME] [-n]',
+         "delete the stored pages a source's `skip` list (path prefixes in writing_sources.json) now covers; new ones are never stored"),
         ('publish', 'copy the accepted matches into birdnest.db (run, backfill and review already do this)')]),
     ('Looking:', [
         ('sources', "every source: pieces stored, matched, about artists we've played, latest post, any trouble"),
@@ -1460,6 +1491,10 @@ def main(argv=None):
     sp.add_argument('--into', required=True, help='the source that takes the posts (it must be in writing_sources.json)')
     sp.add_argument('-n', '--dry-run', action='store_true', help='say what would move, move nothing')
     sp.set_defaults(fn=cmd_split)
+    pr = sub.add_parser('prune', help="delete stored pages a source's skip list covers")
+    pr.add_argument('--source', help='only this source')
+    pr.add_argument('-n', '--dry-run', action='store_true', help='count them, delete nothing')
+    pr.set_defaults(fn=cmd_prune)
     sub.add_parser('dedupe', help='merge an episode stored twice (same source, title and date)').set_defaults(fn=cmd_dedupe)
     sub.add_parser('rematch', help='match everything stored again').set_defaults(fn=cmd_rematch)
     rp = sub.add_parser('report', help='what matched lately')
