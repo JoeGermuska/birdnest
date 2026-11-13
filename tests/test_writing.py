@@ -1166,3 +1166,14 @@ def test_review_page_decisions_and_api(tmp_path):
     client.post('/api/veto', json={'artist_id': 8})
     assert conn.execute('select count(*) from artist_veto where artist_id=8').fetchone()[0] == 1
     assert client.get('/').status_code == 200
+
+
+def test_a_name_with_lower_case_joiners_is_distinctive():
+    c = sqlite3.connect(':memory:')
+    c.executescript("""create table artist (artist_id integer, name text, spotify_id text);
+        create table album (album_id integer, name text); create table album_artist (album_id integer, artist_id integer);
+        create table track (track_id integer, name text); create table track_artist (track_id integer, artist_id integer);
+        create table mb_artist (artist_id integer, mbid text); create table artist_link (artist_id integer, source text, url text);
+        insert into artist values (1, 'Death Cab for Cutie', null);""")
+    m = Matcher(c, words={'death', 'cab', 'for', 'cutie'})
+    assert best(m.match(title='Album Review: Death Cab for Cutie – Asphalt Meadows'), 1)['status'] == 'auto'

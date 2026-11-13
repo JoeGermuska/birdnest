@@ -89,6 +89,8 @@ COMMON_NAME_WORDS = {
     'quartet', 'trio', 'project', 'collective', 'society', 'machine', 'machines', 'system', 'habits', 'drama', 'electronic',
     'original', 'soundtrack', 'cast', 'various', 'artists', 'internet', 'weather', 'news', 'digital', 'online',
 }
+# Words a capitalised name writes in lower case in the middle ('Death Cab for Cutie', 'Florence and the Machine')
+LOWERCASE_JOINERS = {'for', 'of', 'the', 'and', 'in', 'on', 'at', 'to', 'a', 'an', 'with', 'from', 'by', 'vs', 'de', 'la', 'el'}
 # 'Brad Mehldau Trio' does not claim 'Brad Mehldau' (the leader is the same musician): what follows the shorter name is an
 # ensemble word, or starts one ('and the Bad Seeds'). 'Gia Margaret' and 'Bonnie Prince Billy' do claim 'Margaret' and 'Prince'.
 ENSEMBLE_WORDS = {'trio', 'quartet', 'quintet', 'sextet', 'septet', 'octet', 'nonet', 'orchestra', 'band', 'ensemble', 'arkestra',
@@ -235,7 +237,7 @@ class Matcher:
             words = re.findall(r"[^\W_]+", re.sub(r"[’']", '', self.names[aid]))
             if words and words[0].lower() == 'the':
                 words = words[1:]
-            if len(words) >= 2 and all(w[0].isupper() or w[0].isdigit() for w in words) \
+            if len(words) >= 2 and all(w[0].isupper() or w[0].isdigit() or w.lower() in LOWERCASE_JOINERS for w in words) \
                     and any(w.lower() not in COMMON_NAME_WORDS for w in words):
                 return True
         return False
