@@ -30,7 +30,10 @@ def queue_rows(conn, birds):
         "select m.item_id, m.artist_id, m.signals, m.score, i.title, coalesce(i.page_url, i.url) url, s.name source, "
         "coalesce(nullif(i.body_text, ''), i.excerpt, '') text from match m join item i using (item_id) "
         "join source s using (source_id) where m.status='review'").fetchall()
-    return [dict(r, name=shown.get(r['artist_id'], '?'), plain=names.get(r['artist_id'], '')) for r in rows if r['item_id'] not in out_ids]
+    # an artist's pile counts what was decided too, so confirming some of a pile doesn't sink the rest to the bottom of the page
+    piles = dict(conn.execute("select artist_id, count(*) from match where status in ('review','confirmed','rejected') group by 1"))
+    return [dict(r, name=shown.get(r['artist_id'], '?'), plain=names.get(r['artist_id'], ''), pile=piles.get(r['artist_id'], 0))
+            for r in rows if r['item_id'] not in out_ids]
 
 
 def snippet(text, name):
@@ -63,13 +66,14 @@ def search(rows, pattern='', field='any', artist='', source=''):
 
 
 def grouped(rows):
-    """[{artist_id, name, count, rows}], the biggest piles first, each best-scored first."""
+    """[{artist_id, name, count, rows}], the biggest piles first (by what was ever in review, decided or not, so the order
+    holds still while you work), each best-scored first."""
     by = {}
     for r in rows:
         by.setdefault(r['artist_id'], []).append(r)
-    groups = [{'artist_id': a, 'name': rs[0]['name'], 'count': len(rs), 'rows': sorted(rs, key=lambda r: -r['score'])}
+    groups = [{'artist_id': a, 'name': rs[0]['name'], 'count': len(rs), 'pile': rs[0].get('pile', len(rs)), 'rows': sorted(rs, key=lambda r: -r['score'])}
               for a, rs in by.items()]
-    groups.sort(key=lambda g: (-g['count'], g['name']))
+    groups.sort(key=lambda g: (-g['pile'], g['name']))
     return groups
 
 

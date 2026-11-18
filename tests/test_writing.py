@@ -1177,3 +1177,15 @@ def test_a_name_with_lower_case_joiners_is_distinctive():
         insert into artist values (1, 'Death Cab for Cutie', null);""")
     m = Matcher(c, words={'death', 'cab', 'for', 'cutie'})
     assert best(m.match(title='Album Review: Death Cab for Cutie – Asphalt Meadows'), 1)['status'] == 'auto'
+
+
+def test_review_page_keeps_a_half_decided_artist_in_place(tmp_path):
+    review_web, conn, birds = _review_web_fixture(tmp_path)
+    conn.execute("insert into item (item_id, source_id, url, title, published) values (4, 1, 'https://ex.com/4', 'x', '2026-10-01')")
+    conn.execute("insert into match values (4, 8, null, 0.5, 'mentions', 'body', 'review', 't')")  # Blaze: 2 pending, Cave: 2
+    review_web.decide(conn, [(1, 7), (2, 7)], 'rejected')
+    review_web.decide(conn, [(1, 7)], 'rejected')  # already decided: no change
+    conn.execute("insert into item (item_id, source_id, url, title, published) values (5, 1, 'https://ex.com/5', 'y', '2026-10-01')")
+    conn.execute("insert into match values (5, 7, null, 0.5, 'mentions', 'body', 'review', 't')")
+    groups = review_web.grouped(review_web.queue_rows(conn, birds))
+    assert [g['name'] for g in groups] == ['Cave', 'Blaze']  # Cave's pile is 3 (2 decided, 1 left), Blaze's 2
