@@ -188,7 +188,7 @@ async function load(){
     <span class=blurb>${esc(g.blurb)}</span><button class=veto>Never on the name alone</button></h2>`+
     g.rows.map(r=>`<div class=row><input type=checkbox data-i=${r.item_id} data-a=${r.artist_id}><div>
       <div class=t><a href="${esc(r.url)}" target=_blank rel=noopener>${mark(r.title)}</a></div>
-      <div class=meta>${mark(r.source)} · ${mark(r.signals)} · ${r.score.toFixed(2)} · ${mark(r.url)}</div>
+      <div class=meta>${mark(r.source)} · ${mark(r.signals)} · ${r.score.toFixed(2)} · <a href="${esc(r.url)}" target=_blank rel="noopener noreferrer">${mark(r.url)}</a></div>
       <div class=snip>${mark(r.snippet)}</div></div></div>`).join('')+'</section>').join('');
 }
 function checked(){return [...out.querySelectorAll('.row input:checked')].map(c=>[+c.dataset.i,+c.dataset.a])}
@@ -202,7 +202,9 @@ $('#all').onclick=()=>out.querySelectorAll('input[type=checkbox]').forEach(c=>c.
 $('#none').onclick=()=>out.querySelectorAll('input[type=checkbox]').forEach(c=>c.checked=false);
 $('#pub').onclick=async()=>{const d=await post('/api/publish',{});$('#status').textContent='published '+d.pieces+' pieces / '+d.matches+' matches'};
 out.onchange=e=>{if(e.target.classList.contains('gall'))e.target.closest('.group').querySelectorAll('.row input').forEach(c=>c.checked=e.target.checked)};
-out.onclick=async e=>{if(!e.target.classList.contains('veto'))return;
+out.onclick=async e=>{
+  const a=e.target.closest('a');if(a){e.preventDefault();window.open(a.href,'_blank','noopener,noreferrer');return}  // always a new tab
+  if(!e.target.classList.contains('veto'))return;
   const g=e.target.closest('.group');if(!confirm('Never match '+g.querySelector('label').textContent.trim()+' on the name alone?'))return;
   await post('/api/veto',{artist_id:+g.dataset.artist});load()};
 load();
