@@ -243,6 +243,15 @@ class Matcher:
         return False
 
     def _find(self, text, written=True, strict=False):
+        """_find_in, also reading "Bob Dylan's" as Bob Dylan (norm alone makes it 'dylans'; names that end in 's are found as written)."""
+        found = self._find_in(text, written, strict)
+        possessive = re.sub(r"[’']s\b", '', text)
+        if possessive != text:
+            for aid, k in self._find_in(possessive, written, strict).items():
+                found.setdefault(aid, k)
+        return found
+
+    def _find_in(self, text, written=True, strict=False):
         """{artist id: normalized name} for every artist named in text. A name of common words only counts if the text
         writes it as the artist does ('The Internet', not 'the internet'); a URL slug has no capitals, so those never do."""
         ambiguous = self.ambiguous_strict if strict else self.ambiguous

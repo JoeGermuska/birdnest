@@ -1199,3 +1199,9 @@ def test_review_page_can_sort_by_what_is_unresolved(tmp_path):
     assert [g['name'] for g in review_web.grouped(rows, by_left=True)] == ['Blaze', 'Cave']  # tied at 1 left: by name
     client = review_web.create_app(conn, birds).test_client()
     assert [g['name'] for g in client.get('/api/queue?sort=left').get_json()['groups']] == ['Blaze', 'Cave']
+
+
+def test_a_possessive_still_names_the_artist(matcher):
+    assert best(matcher.match(title='Real Estate’s Days Revisited'), 2) is not None
+    assert best(matcher.match(title='A look at Dolly Parton’s early years'), 3)['status'] == 'auto'
+    assert best(matcher.match(title="Dolly Parton's early years"), 3)['status'] == 'auto'
