@@ -1189,3 +1189,13 @@ def test_review_page_keeps_a_half_decided_artist_in_place(tmp_path):
     conn.execute("insert into match values (5, 7, null, 0.5, 'mentions', 'body', 'review', 't')")
     groups = review_web.grouped(review_web.queue_rows(conn, birds))
     assert [g['name'] for g in groups] == ['Cave', 'Blaze']  # Cave's pile is 3 (2 decided, 1 left), Blaze's 2
+
+
+def test_review_page_can_sort_by_what_is_unresolved(tmp_path):
+    review_web, conn, birds = _review_web_fixture(tmp_path)
+    review_web.decide(conn, [(1, 7)], 'rejected')  # Cave: 1 left of 2; Blaze: 1 of 1
+    rows = review_web.queue_rows(conn, birds)
+    assert [g['name'] for g in review_web.grouped(rows)] == ['Cave', 'Blaze']
+    assert [g['name'] for g in review_web.grouped(rows, by_left=True)] == ['Blaze', 'Cave']  # tied at 1 left: by name
+    client = review_web.create_app(conn, birds).test_client()
+    assert [g['name'] for g in client.get('/api/queue?sort=left').get_json()['groups']] == ['Blaze', 'Cave']

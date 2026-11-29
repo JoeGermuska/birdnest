@@ -65,15 +65,15 @@ def search(rows, pattern='', field='any', artist='', source=''):
     return out
 
 
-def grouped(rows):
+def grouped(rows, by_left=False):
     """[{artist_id, name, count, rows}], the biggest piles first (by what was ever in review, decided or not, so the order
-    holds still while you work), each best-scored first."""
+    holds still while you work), each best-scored first. by_left: by what's still unresolved instead."""
     by = {}
     for r in rows:
         by.setdefault(r['artist_id'], []).append(r)
     groups = [{'artist_id': a, 'name': rs[0]['name'], 'count': len(rs), 'pile': rs[0].get('pile', len(rs)), 'rows': sorted(rs, key=lambda r: -r['score'])}
               for a, rs in by.items()]
-    groups.sort(key=lambda g: (-g['pile'], g['name']))
+    groups.sort(key=lambda g: (-(g['count'] if by_left else g['pile']), g['name']))
     return groups
 
 
@@ -107,7 +107,7 @@ def create_app(conn=None, birds=None):
                           request.args.get('source', ''))
         except re.error as e:
             return jsonify(error=f'not a regular expression: {e}')
-        groups = grouped(rows)
+        groups = grouped(rows, request.args.get('sort') == 'left')
         blurbs = writing.describe_artists(birds, {g['artist_id'] for g in groups[:GROUPS_PER_PAGE]})
         shown = groups[:GROUPS_PER_PAGE]
         for g in shown:
@@ -165,6 +165,7 @@ main{padding:0 16px 80px;max-width:1100px}
 <header><form id="f">
 <input name="q" placeholder="regular expression, e.g. \bLincoln Center\b" autofocus>
 <select name="field"><option value="any">anywhere</option><option>title</option><option>url</option><option>source</option><option>signals</option><option value="text">text</option></select>
+<select name="sort"><option value="pile">biggest piles</option><option value="left">most still unresolved</option></select>
 <input name="artist" placeholder="artist contains" size="14"><input name="source" placeholder="source contains" size="14">
 <button>Show</button></form>
 <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
@@ -184,7 +185,7 @@ async function load(){
   if(d.error){$('#status').innerHTML='<span id=err>'+esc(d.error)+'</span>';return}
   $('#status').textContent=d.total+' matches for '+d.artists+' artists'+(d.artists>d.groups.length?' (the '+d.groups.length+' biggest piles shown)':'');
   out.innerHTML=d.groups.map(g=>`<section class=group data-artist=${g.artist_id}><h2>
-    <label><input type=checkbox class=gall> ${esc(g.name)}</label> <span>${g.count}</span>
+    <label><input type=checkbox class=gall> ${esc(g.name)}</label> <span>${g.count}${g.pile>g.count?' of '+g.pile:''}</span>
     <span class=blurb>${esc(g.blurb)}</span><button class=veto>Never on the name alone</button></h2>`+
     g.rows.map(r=>`<div class=row><input type=checkbox data-i=${r.item_id} data-a=${r.artist_id}><div>
       <div class=t><a href="${esc(r.url)}" target=_blank rel=noopener>${mark(r.title)}</a></div>
