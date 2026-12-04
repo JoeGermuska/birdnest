@@ -258,7 +258,7 @@ PAGE = r"""<!doctype html>
 <pre id="job" hidden></pre><div id="newform"></div><div id="note"></div><div id="list"></div>
 <datalist id="artists"></datalist>
 <script>
-let pid = null, tracks = [], djs = [], meta = {}, lastDj = '', dirty = false, openAt = null, editing = null;
+let pid = null, tracks = [], djs = [], meta = {}, dirty = false, openAt = null, editing = null;
 const $ = s => document.querySelector(s);
 const esc = s => (s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const dur = ms => ms ? Math.floor(ms/60000) + ':' + String(Math.floor(ms/1000)%60).padStart(2,'0') : '';
@@ -325,6 +325,21 @@ function gap(i) {
   if (openAt === i) return `<div class="gap open"></div>` + form({}, i);
   return `<div class="gap"><button data-add="${i}">＋ add here</button></div>`;
 }
+// Who probably picks the track going in at row `at`: look one row back only, at who picked that, and take whoever
+// followed that DJ most recently earlier in this show (the circuit doesn't always run in the order they started).
+// Before anyone has followed them, the next DJ in the room's list; the first pick goes to the first DJ.
+function guessDj(at) {
+  if (!djs.length) return '';
+  if (at === 0) return djs[0].dj_id;
+  const prev = tracks[at - 1]?.dj_id;
+  if (!prev) return '';
+  for (let i = at - 2; i >= 0; i--) {
+    const next = tracks[i + 1]?.dj_id;
+    if (tracks[i].dj_id === prev && next && next !== prev) return next;
+  }
+  const k = djs.findIndex(d => d.dj_id === prev);
+  return k < 0 ? '' : djs[(k + 1) % djs.length].dj_id;
+}
 function form(v, at) {
   const edit = editing !== null;
   return `<form class="add" data-at="${at}">
@@ -337,7 +352,7 @@ function form(v, at) {
       <label>Length (m:ss, optional)<input name="duration" value="${esc(v.duration)}" placeholder="3:45"></label>
       <label>Album (optional)<input name="album" value="${esc(v.album)}"></label>
     </div>
-    <label>Picked by (optional)<select name="dj_id">${djOptions(v.dj_id ?? (edit ? '' : lastDj))}</select></label>
+    <label title="Guessed from who followed the previous picker earlier in this show">Picked by (optional)<select name="dj_id">${djOptions(v.dj_id ?? (edit ? '' : guessDj(at)))}</select></label>
     <div class="wide"><button class="primary" data-submit ${edit ? '' : 'hidden'}>${edit ? 'Save changes' : 'Add to the show'}</button>
       <button type="button" class="link" data-cancel>Cancel</button> <span class="msg" data-msg></span></div></form>`;
 }
@@ -397,7 +412,7 @@ document.addEventListener('submit', async e => {
   if (!e.target.classList.contains('add')) return;
   e.preventDefault();
   const f = e.target, body = Object.fromEntries(new FormData(f));
-  Object.assign(body, {playlist_id: pid}); if (editing === null) lastDj = body.dj_id || '';
+  Object.assign(body, {playlist_id: pid});
   const url = editing !== null ? '/api/edit' : '/api/insert';
   if (editing !== null) body.sequence = tracks[editing].sequence; else body.position = +f.dataset.at;
   const r = await post(url, body);
@@ -441,7 +456,7 @@ document.addEventListener('click', e => {
 document.addEventListener('click', async e => {
   const id = e.target.dataset.spotify; if (!id) return;
   const f = e.target.closest('form'); e.target.disabled = true;
-  const dj = f.querySelector('[name=dj_id]')?.value || ''; lastDj = dj;
+  const dj = f.querySelector('[name=dj_id]')?.value || '';
   const r = await post('/api/insert', {playlist_id: pid, position: +f.dataset.at, spotify: id, dj_id: dj});
   if (!r.ok) { e.target.disabled = false; alert(r.error); return; }
   dirty = true; openAt = null; await loadShows();
