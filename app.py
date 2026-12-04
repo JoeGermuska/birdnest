@@ -555,7 +555,7 @@ def show_playlist(date_str):
         abort(404)
     history = factoids.get_history()
     pid = history.pid_by_date.get(playlist_date)
-    if pid is None:
+    if pid is None or pid not in history.show_tracks:  # no such show, or one with no tracks yet
         abort(404)
     prev_date, next_date = history.neighbors(pid)
     ordered = sorted(history.show_tracks, key=history.show_dates.get)

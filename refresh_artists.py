@@ -53,7 +53,7 @@ def due_artists(con, cap, refresh_all):
     rows = con.execute("""
         select a.artist_id, a.spotify_id, max(s.fetched_at) latest
         from artist a left join artist_snapshot s using(artist_id)
-        where a.spotify_id is not null
+        where a.spotify_id is not null and a.spotify_id not like 'off-%'
         group by a.artist_id
         having ? or latest is null or latest < ?
         order by latest is not null, latest""", (refresh_all, cutoff)).fetchall()
@@ -89,7 +89,7 @@ def main(db_path='birdnest.db', refresh_all=False, cap=DEFAULT_CAP, force_ids=()
     if force_ids:
         marks = ','.join('?' * len(force_ids))
         todo.update(con.execute(f"""select artist_id, spotify_id from artist where artist_id in ({marks})
-            and spotify_id is not null and artist_id not in
+            and spotify_id is not null and spotify_id not like 'off-%' and artist_id not in
                 (select artist_id from artist_snapshot where fetched_at = ?)""",
             [*force_ids, date.today().isoformat()]).fetchall())
     n_artists = con.execute("select count(*) from artist").fetchone()[0]

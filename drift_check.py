@@ -22,7 +22,7 @@ def sample_artists(con, n, rng):
         select a.artist_id, a.spotify_id, a.name, a.popularity, a.followers, max(p.date) last_played
         from artist a join track_artist ta using(artist_id) join playlist_track using(track_id)
         join playlist p using(playlist_id)
-        where a.spotify_id is not null group by a.artist_id""").fetchall()
+        where a.spotify_id is not null and a.spotify_id not like 'off-%' group by a.artist_id""").fetchall()
     by_year = defaultdict(list)
     for r in rows:
         by_year[r['last_played'][:4]].append(r)
@@ -40,7 +40,7 @@ def sample_tracks(con, n, rng):
     rows = con.execute("""select t.track_id, t.spotify_id, t.name, t.popularity, t.isrc_id, t.duration_ms,
                                  max(p.date) last_played
                           from track t join playlist_track using(track_id) join playlist p using(playlist_id)
-                          where t.spotify_id is not null group by t.track_id""").fetchall()
+                          where t.spotify_id is not null and t.spotify_id not like 'off-%' group by t.track_id""").fetchall()
     return [dict(r) for r in rng.sample(rows, min(n, len(rows)))]
 
 

@@ -82,7 +82,7 @@ def main(db_path='birdnest.db'):
     todo = con.execute("""
         select a.artist_id, a.spotify_id from artist a
         left join track_artist ta using(artist_id) left join playlist_track pt using(track_id)
-        where a.spotify_id is not null and a.artist_id not in (select artist_id from mb_artist)
+        where a.spotify_id is not null and a.spotify_id not like 'off-%' and a.artist_id not in (select artist_id from mb_artist)
         group by a.artist_id order by count(distinct pt.playlist_id) desc""").fetchall()
     print(f"{len(todo)} artists to look up")
 

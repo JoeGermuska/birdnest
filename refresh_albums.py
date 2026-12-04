@@ -62,7 +62,7 @@ def main(db_path='birdnest.db', refresh_all=False, client=None):
     todo = con.execute("""
         select a.album_id, a.spotify_id from album a
         left join track t using(album_id) left join playlist_track pt using(track_id)
-        where a.spotify_id is not null and (? or a.fetched_at is null)
+        where a.spotify_id is not null and a.spotify_id not like 'off-%' and (? or a.fetched_at is null)
         group by a.album_id order by count(pt.playlist_id) desc""", (refresh_all,)).fetchall()
     print(f"refreshing {len(todo)} albums from Spotify")
     if not todo:

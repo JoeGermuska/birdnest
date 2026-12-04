@@ -174,7 +174,8 @@ class History:
             self.track_artists[r['track_id']].append(r['artist_id'])
 
         self.tracks = {r['track_id']: dict(r) for r in con.execute(
-            """select t.track_id, t.name, t.duration_ms, t.isrc_id, t.album_id, t.spotify_url,
+            f"""select t.track_id, t.name, t.duration_ms, t.isrc_id, t.album_id, t.spotify_url,
+                      {'t.external_url' if 'external_url' in {c[1] for c in con.execute('pragma table_info(track)')} else 'null'} external_url,
                       al.name album, al.label
                from track t left join album al using(album_id)""")}
 

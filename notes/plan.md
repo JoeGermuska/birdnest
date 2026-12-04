@@ -10,6 +10,7 @@ Current as of 2026-10-18. Earlier versions of this file were a design pass plus 
 4. **More linking to-do lists** (below): artists MusicBrainz doesn't know; labels.
 5. **Genres**: the per-play genre experiment, and the audio-features idea (`notes/genres.md`).
 6. **Radio**: "Play on Spotify" (Spotify Connect) and Apple Music, if wanted.
+7. **Off-Spotify tracks** (built 2026-12-03, `add_web.py`): shows played on a YouTube-based service have songs Spotify lacks; they're added by hand on a local page and count like any other track. Later, if wanted: play them in radio (a YouTube embed engine, a third kind of player), a Postgres backend in place of the committed SQLite file, MusicBrainz lookups by artist and title for their release years and labels (no ISRC to go on).
 
 ## Done: the site (September-October 2026)
 
