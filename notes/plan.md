@@ -1,6 +1,6 @@
 # Plan
 
-Current as of 2026-10-18. Earlier versions of this file were a design pass plus "ways in" work; both are done, and their notes are in `notes/archive/`. The music-writing index has its own document, `notes/reading.md`. Genres: `notes/genres.md` (backburner).
+Current as of 2026-12-03. Earlier versions of this file were a design pass plus "ways in" work; both are done, and their notes are in `notes/archive/`. The music-writing index has its own document, `notes/reading.md`. Genres: `notes/genres.md` (backburner).
 
 ## Next, roughly in order
 
@@ -9,8 +9,23 @@ Current as of 2026-10-18. Earlier versions of this file were a design pass plus 
 3. **Labels, the rest** (below): compilation and reissue share per show; imprint grouping; indie vs. major share over time; DJ label fingerprints; Chicago labels.
 4. **More linking to-do lists** (below): artists MusicBrainz doesn't know; labels.
 5. **Genres**: the per-play genre experiment, and the audio-features idea (`notes/genres.md`).
-6. **Radio**: "Play on Spotify" (Spotify Connect) and Apple Music, if wanted.
-7. **Off-Spotify tracks** (built 2026-12-03, `add_web.py`): shows played on a YouTube-based service have songs Spotify lacks; they're added by hand on a local page and count like any other track. Later, if wanted: play them in radio (a YouTube embed engine, a third kind of player), a Postgres backend in place of the committed SQLite file, MusicBrainz lookups by artist and title for their release years and labels (no ISRC to go on).
+6. **Radio**: "Play on Spotify" (Spotify Connect) and Apple Music, if wanted. Playing the off-Spotify songs (a YouTube embed engine, a third kind of player) is very low priority.
+7. **Building shows without a Spotify playlist** (built 2026-12-03; next steps in the section below).
+
+## Shows built on `add_web.py` (built 2026-12-03)
+
+Shows played on a YouTube-based service have songs Spotify lacks. `add_web.py` (local page; `offspotify.py`, `finish.py`; see CLAUDE.md) makes a show, adds tracks from Spotify or by hand, records who picked each one, and runs the post-load jobs. Off-Spotify songs are ordinary tracks with made-up `off-` ids and count like any other. The work is on the branch `off-spotify-tracks`. Next, roughly in this order:
+
+1. **Merge to `main` and deploy**, before the next show; then make `add_web.py` the weekly routine in CLAUDE.md and drop `load_playlist.py` from it (keep the file for the old flow).
+2. **Export a show to a Spotify playlist**: Spotify tracks in order, the "you'll have to imagine X after Y" lines for the gaps written into the description, and the playlist's id and link saved on the show so its Spotify button appears. Check first: login scopes (the radio's already include playlist-modify), a local redirect address for the OAuth callback, a throwaway test playlist (development mode). Maybe the cover image too (one more scope).
+3. **Per-track pickers on the site**: a "Picked by" column on show pages where known, and new wording for the "we don't know who picked which track" tooltip. Later, per-DJ pages (what they brought, who follows whom) once the data builds up.
+4. **"Found it on Spotify" swap**: when a hand-added song later turns up on Spotify, replace it on its row, keeping the place and the picker.
+5. **Merge duplicate artists**: an artist first added by hand and later arriving from Spotify has two pages. (Adding by hand already prefers an existing artist; this is the reverse order.)
+6. **Years and labels for off-Spotify songs**: MusicBrainz lookups by artist and title, since there is no ISRC. Era, Mix and the label rankings leave them out until then.
+7. **A visible mark** on the site for songs that aren't on Spotify, and a count in the show header.
+8. **The old "imagine" shows** (about a dozen shows, ~16 songs named only in their notes): add them with the page, and look for alternatives where the original can't be found (a Spotify version, a live cut, a YouTube link). One-off tasks in a chat, not a feature.
+
+Not doing: editing a show's date (nothing to check a date against; the earlier analysis pass cleaned what could be).
 
 ## Done: the site (September-October 2026)
 
