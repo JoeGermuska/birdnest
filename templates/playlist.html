@@ -18,7 +18,7 @@
                     {% if caption.image %}<p class="show-cover">{{ caption.image }}</p>{% endif %}
                 </hgroup>
                 {% if caption.note %}<p class="show-description">{{ caption.note }}</p>{% endif %}
-                {{ action_row(url_for('radio_page', show=date.isoformat()), [('Spotify', show.spotify_url)]) }}
+                {{ action_row(url_for('radio_page', show=date.isoformat()), ([('Spotify', show.spotify_url)] if show.spotify_url else [])) }}
                 {% if room %}<p class="show-room" title="In the order they joined. We don't know who picked which track."><span class="novelty-label">In the room</span> {{ room_list(room) }}</p>{% endif %}
                 <p class="show-meta">
                     {{ stats.tracks }} tracks · {{ stats.runtime_min // 60 }}h {{ '%02d' % (stats.runtime_min % 60) }}m · {{ stats.artists }} artists
@@ -73,7 +73,7 @@
                 {% set n = track.notes %}
                 <tr>
                     <td class="num seq">{{ loop.index }}
-                        {{ track_links(track.spotify_url, track.name) }}</td>
+                        {{ track_links(track.spotify_url, track.name, track.external_url) }}</td>
                     <td>
                         <span class="track-name">{{ track.name }}</span>
                         {% if track.album %}<div class="album">{% if track.album_page %}<a href="{{ url_for('album', spotify_id=track.album_page) }}">{{ track.album }}</a>{% else %}{{ track.album }}{% endif %}</div>{% endif %}

@@ -108,7 +108,7 @@ def main(db_path='birdnest.db', refresh_all=False, no_data=False):
                            select distinct artist_id, current_timestamp from artist_link""")
     has_mb = con.execute("select 1 from sqlite_master where name='mb_artist'").fetchone()
 
-    todo = dict(con.execute("select spotify_id, artist_id from artist where spotify_id is not null" +
+    todo = dict(con.execute("select spotify_id, artist_id from artist where spotify_id is not null and spotify_id not like 'off-%'" +
                             ("" if refresh_all else
                              " and (artist_id not in (select artist_id from wikidata_checked)" +
                              (" or artist_id not in (select artist_id from artist_link where source = 'wikidata')"

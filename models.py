@@ -12,12 +12,33 @@ from datetime import date
 from sqlalchemy.orm.base import attribute_str
 from spotclient import Client
 
+# Tracks played from somewhere other than Spotify (see add_web.py) carry made-up ids that start with this, in the
+# spotify_id of the track, its artist and its album, so every page and URL keeps working; jobs that ask Spotify,
+# MusicBrainz or Wikidata about a Spotify id leave them out (see NOT_OFF_SPOTIFY).
+OFF_SPOTIFY = 'off-'
+NOT_OFF_SPOTIFY = "spotify_id not like 'off-%'"
+
 PLAYLIST_DATE_PATTERN = re.compile('^.*(?P<year>20\d{2})-(?P<month>\d{2})-(?P<day>\d{2}).*$')
+
+def add_columns(sqlite_filepath='birdnest.db'):
+    """Columns added after the first schema (create_all doesn't alter existing tables)."""
+    import sqlite3
+    con = sqlite3.connect(sqlite_filepath)
+    cols = {r[1] for r in con.execute("pragma table_info(track)")}
+    if cols and 'external_url' not in cols:
+        con.execute("alter table track add column external_url varchar")
+        con.commit()
+    cols = {r[1] for r in con.execute("pragma table_info(playlist_track)")}
+    if cols and 'dj_id' not in cols:  # who picked the track, when known (add_web.py)
+        con.execute("alter table playlist_track add column dj_id integer references dj(dj_id)")
+        con.commit()
+    con.close()
 
 def get_session(sqlite_filepath='birdnest.db',create_all=True):
     engine = create_engine(f"sqlite:///{sqlite_filepath}")
     if create_all:
         Base.metadata.create_all(engine)
+        add_columns(sqlite_filepath)
     sessionfactory = sessionmaker()
     sessionfactory.configure(bind=engine)
     return sessionfactory()
@@ -160,7 +181,7 @@ class Database(object):
            and add the album data. In the normal flow, we don't have the album IDs, so 
            it's about as easy to find tracks that need them and look them up.
         Don't forget to commit the session yourself..."""
-        track_ids = [t.spotify_id for t in session.query(Track).filter(Track.album == None)]
+        track_ids = [t.spotify_id for t in session.query(Track).filter(Track.album == None, Track.spotify_id.notlike(OFF_SPOTIFY + '%'))]
 
         # figure out their albums
         api_tracks = self.api_client.tracks(track_ids)
@@ -187,14 +208,13 @@ class Database(object):
            GROUP_CONCAT(a.name,';') artist,
            album.name album
     from 
-        track t,
+        track t
+        left join album on t.album_id = album.album_id,
         track_artist ta,
-        artist a,
-        album 
+        artist a
     where t.track_id = ta.track_id 
          and ta.artist_id = a.artist_id
          and exists (select 1 from playlist_track pt where pt.track_id = t.track_id)
-         and t.album_id = album.album_id
     group by t.track_id, t.name'''
         session.execute(UPDATE_FTS_SQL)
 
@@ -397,6 +417,7 @@ class Track(Base):
     isrc_id = Column(String)
     spotify_url = Column(String)
     preview_url = Column(String)
+    external_url = Column(String) # where an off-Spotify track can be heard (YouTube, say)
     explicit = Column(Boolean)
     album_id = Column(Integer, ForeignKey('album.album_id'))
     features = relationship('AudioFeatures', uselist=False, back_populates='track')
@@ -451,6 +472,7 @@ class PlaylistTrack(Base):
     playlist_id = Column(Integer, ForeignKey("playlist.playlist_id"),primary_key=True)
     track_id = Column("track_id", Integer, ForeignKey("track.track_id"),primary_key=True)
     sequence = Column(Integer,primary_key=True) # allow for a track being played twice in a playlist
+    dj_id = Column(Integer, ForeignKey("dj.dj_id")) # who picked it, when known; mostly not
     playlist = relationship("Playlist", back_populates="playlist_tracks")
     track = relationship("Track", back_populates="track_playlists")
 

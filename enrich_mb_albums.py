@@ -107,11 +107,11 @@ def main(db_path='birdnest.db', cap=None, album_ids=None, retries=None):
     new = con.execute(f"""
         select al.album_id, al.spotify_id, al.upc, al.name from album al
         left join mb_album m using(album_id) left join track t using(album_id) left join playlist_track pt using(track_id)
-        where al.spotify_id is not null and m.album_id is null {only}
+        where al.spotify_id is not null and al.spotify_id not like 'off-%' and m.album_id is null {only}
         group by al.album_id order by al.album_type = 'single', count(pt.playlist_id) desc""").fetchall() if album_ids != [] else []
     due = con.execute(f"""
         select al.album_id, al.spotify_id, al.upc, al.name from album al join mb_album m using(album_id)
-        where al.spotify_id is not null and m.release_mbid is null and m.checked_at < datetime('now', '-{RETRY_DAYS} days')
+        where al.spotify_id is not null and al.spotify_id not like 'off-%' and m.release_mbid is null and m.checked_at < datetime('now', '-{RETRY_DAYS} days')
         order by m.checked_at limit ?""", (-1 if retries is None else retries,)).fetchall()
     todo = new + due
     if cap:
@@ -128,7 +128,7 @@ def recheck_barcode_matches(con):
     """Albums matched by barcode whose MusicBrainz release now links to the Spotify album: mark them matched by
     URL (they leave /todo/musicbrainz/albums). One request per 100 albums."""
     rows = con.execute("""select m.album_id, al.spotify_id from mb_album m join album al using(album_id)
-                          where m.method = 'barcode' and al.spotify_id is not null""").fetchall()
+                          where m.method = 'barcode' and al.spotify_id is not null and al.spotify_id not like 'off-%'""").fetchall()
     by_url = {f"https://open.spotify.com/album/{s}": a for a, s in rows}
     urls, linked = list(by_url), []
     for i in range(0, len(urls), URL_BATCH):
