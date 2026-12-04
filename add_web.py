@@ -170,7 +170,7 @@ def api_new_show():
         con.close()
 
 
-JOB = {'running': False, 'lines': []}
+JOB = {'running': False, 'lines': [], 'title': ''}
 
 
 @app.post('/api/finish')
@@ -179,7 +179,7 @@ def api_finish():
     if JOB['running']:
         return jsonify({'ok': False, 'error': 'already running'}), 409
     pid = request.get_json()['playlist_id']
-    JOB.update(running=True, lines=[])
+    JOB.update(running=True, lines=[], title=offspotify.show_meta(db(), pid)['date'])
 
     def run():
         try:
@@ -245,17 +245,27 @@ PAGE = r"""<!doctype html>
   form.add .manual { grid-column:1/-1; display:grid; gap:8px; grid-template-columns:1fr 1fr; } form.add .manual[hidden] { display:none; }
   .hits { grid-column:1/-1; display:grid; gap:4px; } .hit { display:flex; gap:8px; align-items:baseline; border:1px solid var(--line); border-radius:6px; padding:4px 8px; }
   .hit span { flex:1; } .hit small { color:var(--ink2); }
-  pre#job { white-space:pre-wrap; font-size:.8rem; background:var(--off); border-radius:6px; padding:8px; max-height:14em; overflow:auto; }
+  #top { position:sticky; top:0; z-index:5; background:var(--bg); padding:8px 0 4px; border-bottom:1px solid var(--line); max-height:60vh; overflow-y:auto; margin-bottom:8px; }
+  #top .bar { margin-bottom:6px; } #top .note { margin:6px 0; } #top form.show { margin:6px 0; }
+  #jobpanel { position:fixed; right:16px; bottom:16px; z-index:20; width:min(440px, calc(100vw - 32px)); background:var(--bg); border:1px solid var(--line);
+    border-radius:8px; box-shadow:0 6px 24px rgba(0,0,0,.35); }
+  #jobpanel .jobhead { display:flex; gap:8px; align-items:center; padding:6px 10px; border-bottom:1px solid var(--line); }
+  #jobpanel.min pre { display:none; } #jobpanel.min .jobhead { border-bottom:0; }
+  pre#job { white-space:pre-wrap; font-size:.78rem; margin:0; padding:8px 10px; max-height:40vh; overflow:auto; }
   form.show { border:2px solid var(--accent); border-radius:8px; padding:12px; margin:8px 0 16px; display:grid; gap:8px; }
   select.pick { font-size:.8rem; padding:2px 4px; max-width:8em; color:var(--ink2); }
   .msg { font-size:.9rem; color:var(--ink2); } .err { color:var(--accent); }
   @media (max-width:560px) { form.add, form.add .manual { grid-template-columns:1fr; } }
 </style></head><body><main>
 <h1>Add tracks that aren't on Spotify</h1>
-<div class="bar"><select id="show"></select><button id="newshow">＋ New show</button><span class="msg" id="count"></span>
+<div id="top"><div class="bar"><select id="show"></select><button id="newshow">＋ New show</button><span class="msg" id="count"></span>
   <span style="flex:1"></span><span class="msg" id="dirty"></span><button id="rebuild" title="Just the search index and the site's analysis cache; quick">Rebuild</button>
   <button id="finish" class="primary" title="Everything load_playlist.py does after loading: artists, albums, MusicBrainz, Wikidata, tile, rebuild. Slow; runs in the background">Finish show</button></div>
-<pre id="job" hidden></pre><div id="newform"></div><div id="note"></div><div id="list"></div>
+<div id="note"></div></div>
+<div id="newform"></div><div id="list"></div>
+<aside id="jobpanel" hidden><div class="jobhead"><b id="jobtitle"></b><span class="msg" id="jobstate"></span><span style="flex:1"></span>
+  <button class="link" id="jobmin" title="Collapse or expand">–</button><button class="link" id="jobclose" title="Close" hidden>×</button></div>
+  <pre id="job"></pre></aside>
 <datalist id="artists"></datalist>
 <script>
 let pid = null, tracks = [], djs = [], meta = {}, dirty = false, openAt = null, editing = null;
@@ -490,17 +500,26 @@ document.addEventListener('submit', async e => {
   if (!r.ok) { $('#showmsg').innerHTML = `<span class="err">${esc(r.error)}</span>`; return; }
   $('#newform').innerHTML = ''; pid = r.playlist_id; await loadShows();
 });
+let jobTimer = null;
+async function pollJob() {  // the finish job's log, in the floating panel; also picks up a job already running when the page loads
+  clearTimeout(jobTimer);
+  const j = await (await fetch('/api/job')).json();
+  if (!j.running && !j.lines.length) return;
+  const panel = $('#jobpanel'), pre = $('#job'), atEnd = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 30;
+  panel.hidden = false;
+  $('#jobtitle').textContent = 'Finishing ' + (j.title || 'show');
+  $('#jobstate').textContent = j.running ? 'running…' : (j.lines.some(l => l.includes('FAILED')) ? 'done, with failures' : 'done');
+  $('#finish').disabled = j.running; $('#jobclose').hidden = j.running;
+  pre.textContent = j.lines.join('\n'); if (atEnd) pre.scrollTop = pre.scrollHeight;
+  if (j.running) jobTimer = setTimeout(pollJob, 1500); else { dirty = false; render(); }
+}
 $('#finish').addEventListener('click', async () => {
   const r = await post('/api/finish', {playlist_id: pid});
   if (!r.ok) { alert(r.error); return; }
-  const job = $('#job'); job.hidden = false;
-  const poll = async () => {
-    const j = await (await fetch('/api/job')).json();
-    job.textContent = j.lines.join('\n'); job.scrollTop = job.scrollHeight;
-    if (j.running) setTimeout(poll, 1500); else { dirty = false; render(); }
-  };
-  poll();
+  $('#jobpanel').classList.remove('min'); pollJob();
 });
+$('#jobmin').addEventListener('click', () => $('#jobpanel').classList.toggle('min'));
+$('#jobclose').addEventListener('click', () => { $('#jobpanel').hidden = true; });
 document.addEventListener('change', async e => {
   const el = e.target;
   const isPick = el.classList.contains('pick'), isForm = el.name === 'dj_id';
@@ -522,6 +541,7 @@ $('#rebuild').addEventListener('click', async () => {
   $('#dirty').textContent = 'Search index and cache rebuilt';
 });
 loadShows();
+pollJob();
 </script></main></body></html>
 """
 
