@@ -242,13 +242,14 @@ PAGE = r"""<!doctype html>
   form.add { border:2px solid var(--accent); border-radius:8px; padding:12px; margin:4px 0; display:grid; gap:8px; grid-template-columns:1fr 1fr; }
   form.add .wide { grid-column:1/-1; } form.add label { display:grid; gap:2px; font-size:.85rem; color:var(--ink2); }
   form.add input { width:100%; box-sizing:border-box; color:var(--ink); }
+  form.add .manual { grid-column:1/-1; display:grid; gap:8px; grid-template-columns:1fr 1fr; } form.add .manual[hidden] { display:none; }
   .hits { grid-column:1/-1; display:grid; gap:4px; } .hit { display:flex; gap:8px; align-items:baseline; border:1px solid var(--line); border-radius:6px; padding:4px 8px; }
   .hit span { flex:1; } .hit small { color:var(--ink2); }
   pre#job { white-space:pre-wrap; font-size:.8rem; background:var(--off); border-radius:6px; padding:8px; max-height:14em; overflow:auto; }
   form.show { border:2px solid var(--accent); border-radius:8px; padding:12px; margin:8px 0 16px; display:grid; gap:8px; }
   select.pick { font-size:.8rem; padding:2px 4px; max-width:8em; color:var(--ink2); }
   .msg { font-size:.9rem; color:var(--ink2); } .err { color:var(--accent); }
-  @media (max-width:560px) { form.add { grid-template-columns:1fr; } }
+  @media (max-width:560px) { form.add, form.add .manual { grid-template-columns:1fr; } }
 </style></head><body><main>
 <h1>Add tracks that aren't on Spotify</h1>
 <div class="bar"><select id="show"></select><button id="newshow">＋ New show</button><span class="msg" id="count"></span>
@@ -327,15 +328,17 @@ function gap(i) {
 function form(v, at) {
   const edit = editing !== null;
   return `<form class="add" data-at="${at}">
-    ${edit ? '' : `<label class="wide">On Spotify? Search, or paste a Spotify link<input name="q" placeholder="title and artist" autocomplete="off"></label>
+    ${edit ? '' : `<label class="wide">Add a track: search Spotify, or paste a Spotify or YouTube link<input name="q" autocomplete="off" autofocus placeholder="title and artist, or a link"></label>
     <div class="hits wide" data-hits></div>`}
-    <label class="wide">Not on Spotify: link (YouTube, usually)<input name="url" value="${esc(v.url)}" placeholder="paste it and tab out" autofocus></label>
-    <label>Title<input name="title" value="${esc(v.title)}" required></label>
-    <label>Artist (several: separate with ;)<input name="artist" list="artists" value="${esc(v.artist)}" required></label>
-    <label>Length (m:ss, optional)<input name="duration" value="${esc(v.duration)}" placeholder="3:45"></label>
-    <label>Album (optional)<input name="album" value="${esc(v.album)}"></label>
+    <div class="manual" ${edit ? '' : 'hidden'}>
+      <label class="wide">Link where it can be heard (YouTube, usually)<input name="url" value="${esc(v.url)}"></label>
+      <label>Title<input name="title" value="${esc(v.title)}" required></label>
+      <label>Artist (several: separate with ;)<input name="artist" list="artists" value="${esc(v.artist)}" required></label>
+      <label>Length (m:ss, optional)<input name="duration" value="${esc(v.duration)}" placeholder="3:45"></label>
+      <label>Album (optional)<input name="album" value="${esc(v.album)}"></label>
+    </div>
     <label>Picked by (optional)<select name="dj_id">${djOptions(v.dj_id ?? (edit ? '' : lastDj))}</select></label>
-    <div class="wide"><button class="primary">${edit ? 'Save changes' : 'Add to the show'}</button>
+    <div class="wide"><button class="primary" data-submit ${edit ? '' : 'hidden'}>${edit ? 'Save changes' : 'Add to the show'}</button>
       <button type="button" class="link" data-cancel>Cancel</button> <span class="msg" data-msg></span></div></form>`;
 }
 function render() {
@@ -362,18 +365,26 @@ document.addEventListener('click', async e => {
     if (r.ok) { dirty = true; await loadShows(); } else alert(r.error);
   }
 });
-document.addEventListener('focusout', async e => {
-  if (e.target.name !== 'url' || !e.target.value.trim()) return;
-  const form = e.target.form, msg = form.querySelector('[data-msg]');
-  if (form.title.value && form.artist.value) return;  // don't overwrite what's typed
+function openManual(form) {
+  form.querySelector('.manual').hidden = false; form.querySelector('[data-submit]').hidden = false;
+}
+async function fillFromLink(form, url) {  // a link that isn't Spotify's: show the by-hand fields, filled in as far as YouTube knows
+  openManual(form);
+  const msg = form.querySelector('[data-msg]');
+  form.url.value = url;
   msg.textContent = 'looking it up…';
-  const j = await (await fetch('/api/lookup?url=' + encodeURIComponent(e.target.value))).json();
-  if (j.url) e.target.value = j.url;
+  const j = await (await fetch('/api/lookup?url=' + encodeURIComponent(url))).json();
+  if (j.url) form.url.value = j.url;
   if (!form.title.value) form.title.value = j.title;
   if (!form.artist.value) form.artist.value = j.artist;
   if (!form.duration.value) form.duration.value = j.duration;
-  if (j.title && j.artist) showHits(form, j.artist + ' ' + j.title, 'It might be on Spotify after all:');
-  msg.textContent = j.source ? 'filled in from YouTube (check it)' + (j.duration ? '' : '; no length known') : 'nothing found; fill it in by hand';
+  if (j.title && j.artist) showHits(form, j.artist + ' ' + j.title, 'It might be on Spotify after all:', true);
+  msg.textContent = j.source ? 'filled in from YouTube (check it)' + (j.duration ? '' : '; no length known') : 'nothing found at that link; fill it in by hand';
+  (form.title.value ? form.artist : form.title).focus();
+}
+document.addEventListener('focusout', e => {
+  if (e.target.name !== 'url' || !e.target.value.trim() || e.target.form.title.value) return;
+  fillFromLink(e.target.form, e.target.value.trim());
 });
 document.addEventListener('input', async e => {
   if (e.target.name !== 'artist') return;
@@ -394,20 +405,38 @@ document.addEventListener('submit', async e => {
   dirty = true; openAt = editing = null; await loadShows();
 });
 let searchTimer = null;
-async function showHits(form, q, note) {
+async function showHits(form, q, note, byLink) {
   const box = form.querySelector('[data-hits]'); if (!box) return;
   if (!q.trim()) { box.innerHTML = ''; return; }
   const j = await (await fetch('/api/spotify?q=' + encodeURIComponent(q))).json();
   box.innerHTML = (note && j.hits.length ? `<span class="msg">${note}</span>` : '') +
     (j.hits.map(h => `<div class="hit"><span>${esc(h.name)} <small>${esc(h.artists)} · ${esc(h.album)} ${h.year ? '(' + h.year + ')' : ''} ${h.duration}</small></span>
       <button type="button" data-spotify="${h.id}">Add this</button></div>`).join('') ||
-    `<span class="msg">${j.error ? 'Spotify search failed: ' + esc(j.error) : 'nothing on Spotify for that'}</span>`);
+    (byLink ? '' : `<span class="msg">${j.error ? 'Spotify search failed: ' + esc(j.error) : 'nothing on Spotify for that'}</span>`)) +
+    (form.querySelector('.manual').hidden ? `<div><button type="button" class="link" data-manual>Not on Spotify? Enter it by hand</button></div>` : '');
 }
+const isLink = v => /^https?:\/\//i.test(v) && !/open\.spotify\.com/i.test(v);
 document.addEventListener('input', e => {
   if (e.target.name !== 'q') return;
   clearTimeout(searchTimer);
-  const f = e.target.form, q = e.target.value;
-  searchTimer = setTimeout(() => showHits(f, q), 400);
+  const f = e.target.form, q = e.target.value.trim();
+  searchTimer = setTimeout(() => isLink(q) ? fillFromLink(f, q) : showHits(f, q), isLink(q) || /open\.spotify\.com/.test(q) ? 100 : 400);
+});
+document.addEventListener('keydown', e => {  // Enter in the box searches now; it doesn't submit the form
+  if (e.key !== 'Enter' || e.target.name !== 'q') return;
+  e.preventDefault(); clearTimeout(searchTimer);
+  const q = e.target.value.trim();
+  isLink(q) ? fillFromLink(e.target.form, q) : showHits(e.target.form, q);
+});
+document.addEventListener('click', e => {
+  if (e.target.dataset.manual === undefined) return;
+  const f = e.target.closest('form'), q = f.q.value.trim();
+  openManual(f); e.target.parentElement.remove();
+  if (q && !f.title.value && !f.artist.value) {
+    const m = q.split(/\s[-–—]\s/);   // "Artist - Title"
+    if (m.length === 2) { f.artist.value = m[0]; f.title.value = m[1]; } else f.title.value = q;
+  }
+  (f.title.value ? f.artist : f.title).focus();
 });
 document.addEventListener('click', async e => {
   const id = e.target.dataset.spotify; if (!id) return;
