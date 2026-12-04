@@ -278,3 +278,19 @@ def test_the_page_asks_before_creating_djs(con, monkeypatch, tmp_path):
     r = client.post(f'/api/show/{pid}/meta', data={'djs': 'Heath, Zelda, Maura', 'note': 'n', 'credit': 'c'})
     assert r.get_json()['ok']
     assert client.get(f'/api/show/{pid}').get_json()['meta']['note'] == 'n'
+
+
+def test_the_pages_script_parses():
+    """add_web's page is one big string with JavaScript in it; a stray apostrophe breaks the whole page."""
+    import re
+    import subprocess
+    import tempfile
+    shutil_which = shutil.which('node')
+    if not shutil_which:
+        pytest.skip('no node to check the script with')
+    import add_web
+    script = re.search(r'<script>(.*)</script>', add_web.PAGE, re.S).group(1)
+    with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as f:
+        f.write(script)
+    result = subprocess.run([shutil_which, '--check', f.name], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr

@@ -7,7 +7,7 @@ said what was missing there ("you'll have to imagine ...").
 
 Local only: it listens on 127.0.0.1, it is a separate Flask app that app.py never imports, and it writes birdnest.db
 directly (git is the undo; don't run it while load_playlist.py is). Saved changes reach the site's search index and
-analysis cache when you press "Rebuild" (or the page's Done), and the site when you deploy.
+analysis cache when you press "Update search" (or run Finish show), and the site when you deploy.
 """
 import html
 import sys
@@ -227,7 +227,7 @@ PAGE = r"""<!doctype html>
   body { margin:0; font:16px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
   main { max-width:900px; margin:0 auto; padding:16px; }
   select, input, button { font:inherit; color:inherit; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px 10px; }
-  button { cursor:pointer; } button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button { cursor:pointer; } button:disabled { opacity:.4; cursor:not-allowed; filter:saturate(.3); } button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
   button.link { border:0; background:none; color:var(--accent); padding:2px 6px; }
   h1 { font-size:1.3rem; margin:0 0 12px; }
   .bar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px; }
@@ -259,7 +259,7 @@ PAGE = r"""<!doctype html>
 </style></head><body><main>
 <h1>Add tracks that aren't on Spotify</h1>
 <div id="top"><div class="bar"><select id="show"></select><button id="newshow">＋ New show</button><span class="msg" id="count"></span>
-  <span style="flex:1"></span><span class="msg" id="dirty"></span><button id="rebuild" title="Just the search index and the site's analysis cache; quick">Rebuild</button>
+  <span style="flex:1"></span><span class="msg" id="dirty"></span><button id="rebuild" title="Makes the site's search find the tracks you added or changed (and refreshes its stats). Quick. Finish show does this too, so you only need it after small edits.">Update search</button>
   <button id="finish" class="primary" title="Everything load_playlist.py does after loading: artists, albums, MusicBrainz, Wikidata, tile, rebuild. Slow; runs in the background">Finish show</button></div>
 <div id="note"></div></div>
 <div id="newform"></div><div id="list"></div>
@@ -378,7 +378,7 @@ function render() {
   });
   $('#list').innerHTML = h;
   const f = $('#list form'); if (f) f.querySelector('[name=url]').focus();
-  $('#dirty').textContent = dirty ? 'Changes not yet in the search index and cache' : '';
+  $('#dirty').textContent = dirty ? 'Search hasn\'t seen your changes yet' : '';
 }
 document.addEventListener('click', async e => {
   const d = e.target.dataset;
@@ -509,7 +509,7 @@ async function pollJob() {  // the finish job's log, in the floating panel; also
   panel.hidden = false;
   $('#jobtitle').textContent = 'Finishing ' + (j.title || 'show');
   $('#jobstate').textContent = j.running ? 'running…' : (j.lines.some(l => l.includes('FAILED')) ? 'done, with failures' : 'done');
-  $('#finish').disabled = j.running; $('#jobclose').hidden = j.running;
+  $('#finish').disabled = j.running; $('#finish').textContent = j.running ? 'Finishing…' : 'Finish show'; $('#jobclose').hidden = j.running;
   pre.textContent = j.lines.join('\n'); if (atEnd) pre.scrollTop = pre.scrollHeight;
   if (j.running) jobTimer = setTimeout(pollJob, 1500); else { dirty = false; render(); }
 }
@@ -537,8 +537,8 @@ document.addEventListener('change', async e => {
 });
 $('#show').addEventListener('change', () => { openAt = editing = null; loadShow(); });
 $('#rebuild').addEventListener('click', async () => {
-  $('#dirty').textContent = 'rebuilding…'; await post('/api/rebuild', {}); dirty = false; render();
-  $('#dirty').textContent = 'Search index and cache rebuilt';
+  $('#dirty').textContent = 'updating search…'; await post('/api/rebuild', {}); dirty = false; render();
+  $('#dirty').textContent = 'Search updated';
 });
 loadShows();
 pollJob();
