@@ -346,13 +346,6 @@
   "kind": "criticism"
  },
  {
-  "name": "PAM",
-  "home_url": "https://pan-african-music.com",
-  "feed_url": "https://pan-african-music.com/feed/",
-  "kind": "criticism",
-  "backfill": "feed"
- },
- {
   "name": "Living Blues Magazine",
   "home_url": "https://livingblues.com",
   "feed_url": "https://livingblues.com/feed/",
