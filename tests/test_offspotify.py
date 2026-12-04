@@ -200,3 +200,78 @@ def test_who_picked_a_track(con):
     offspotify.insert_track(con, pid, 0, 'Another', 'Nobody Known')  # the shift keeps who picked what
     assert [t['dj_id'] for t in offspotify.show_tracks(con, pid)[:4]] == [None, dj, dj, None]
     offspotify.set_dj(con, pid, 0, None)
+
+
+# --- show details: DJs (confirmed before creating), note and credit ---------------------------------------------------
+
+def test_dj_names_are_matched_not_duplicated(con):
+    pid = a_show(con)
+    people = {r['name'] for r in con.execute("select name from dj")}
+    assert {'Heath', 'Joe'} <= people
+    found = offspotify.check_djs(con, ['heath', 'Chris', 'Hether'])
+    assert found[0]['name'] == 'Heath' and found[0]['dj_id']            # spelled as in the database
+    assert found[1]['name'] == 'Chris' and found[1]['dj_id']
+    assert found[2]['dj_id'] is None and 'Heath' in found[2]['similar']  # "did you mean"
+
+
+def test_a_new_dj_needs_confirming(con):
+    pid = a_show(con)
+    before = [d['name'] for d in offspotify.show_djs(con, pid)]
+    with pytest.raises(offspotify.NewDJs) as e:
+        offspotify.set_show_djs(con, pid, before + ['Zelda'])
+    assert e.value.names == ['Zelda']
+    assert [d['name'] for d in offspotify.show_djs(con, pid)] == before        # nothing changed
+    offspotify.set_show_djs(con, pid, before + ['Zelda'], create=True)
+    assert [d['name'] for d in offspotify.show_djs(con, pid)] == before + ['Zelda']
+    assert con.execute("select slug from dj where name = 'Zelda'").fetchone()[0] == 'zelda'
+
+
+def test_someone_joins_mid_show_and_a_removed_dj_loses_their_picks(con):
+    pid = a_show(con)
+    before = [d['name'] for d in offspotify.show_djs(con, pid)]
+    with pytest.raises(offspotify.NewDJs):
+        offspotify.add_show_dj(con, pid, 'Zelda')
+    zelda = offspotify.add_show_dj(con, pid, 'Zelda', create=True)
+    assert offspotify.add_show_dj(con, pid, 'zelda') == zelda                    # already there: no repeat
+    assert [d['name'] for d in offspotify.show_djs(con, pid)] == before + ['Zelda']
+    offspotify.set_dj(con, pid, 0, zelda)
+    offspotify.set_show_djs(con, pid, before)                                    # Zelda leaves the list
+    assert offspotify.show_tracks(con, pid)[0]['dj_id'] is None
+    assert con.execute("select count(*) from dj where name = 'Zelda'").fetchone()[0] == 0
+
+
+def test_note_and_credit_round_trip(con):
+    pid = offspotify.create_show(con, '2030-01-02', note='Heath was new.', image_credit='Blue jay by Somebody')
+    assert offspotify.show_meta(con, pid)['note'] == 'Heath was new.'
+    offspotify.update_show(con, pid, 'Heath was new & Maura came.', 'Heron by Another')
+    meta = offspotify.show_meta(con, pid)
+    assert (meta['note'], meta['credit']) == ('Heath was new & Maura came.', 'Heron by Another')
+    offspotify.update_show(con, pid, '', '')
+    assert con.execute("select description from playlist where playlist_id = ?", (pid,)).fetchone()[0] == \
+        'What we played for each other on 1/2/2030.'
+
+
+def test_an_old_show_without_the_usual_opening_keeps_its_note(con):
+    pid = con.execute("select playlist_id from playlist where description like '%you&#x27;ll have to imagine%' or "
+                      "description like '%imagine%' limit 1").fetchone()[0]
+    note = offspotify.show_meta(con, pid)['note']
+    assert 'imagine' in note.lower()
+    offspotify.update_show(con, pid, note, offspotify.show_meta(con, pid)['credit'])
+    assert offspotify.show_meta(con, pid)['note'] == note
+
+
+def test_the_page_asks_before_creating_djs(con, monkeypatch, tmp_path):
+    import add_web
+    monkeypatch.setattr(add_web, 'DB', path_of(con))
+    client = add_web.app.test_client()
+    form = {'date': '2030-02-03', 'djs': 'Heath, Zelda'}
+    r = client.post('/api/show', data=form)
+    assert r.status_code == 409 and r.get_json()['confirm_new_djs'] == ['Zelda']
+    assert not con.execute("select 1 from playlist where date = '2030-02-03'").fetchone()   # nothing made yet
+    r = client.post('/api/show', data={**form, 'create': '1'})
+    assert r.get_json()['ok']
+    pid = r.get_json()['playlist_id']
+    assert [d['name'] for d in client.get(f'/api/show/{pid}').get_json()['djs']] == ['Heath', 'Zelda']
+    r = client.post(f'/api/show/{pid}/meta', data={'djs': 'Heath, Zelda, Maura', 'note': 'n', 'credit': 'c'})
+    assert r.get_json()['ok']
+    assert client.get(f'/api/show/{pid}').get_json()['meta']['note'] == 'n'

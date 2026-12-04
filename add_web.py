@@ -16,8 +16,6 @@ import threading
 from flask import Flask, jsonify, request
 
 import finish
-import load_djs
-import models
 import offspotify
 
 app = Flask(__name__)
@@ -37,7 +35,61 @@ def api_shows():
 @app.get('/api/show/<int:playlist_id>')
 def api_show(playlist_id):
     con = db()
-    return jsonify({'tracks': offspotify.show_tracks(con, playlist_id), 'djs': offspotify.show_djs(con, playlist_id)})
+    return jsonify({'tracks': offspotify.show_tracks(con, playlist_id), 'djs': offspotify.show_djs(con, playlist_id),
+                    'meta': offspotify.show_meta(con, playlist_id)})
+
+
+def _new_djs(e):
+    """A 409 the page answers by asking whether to create these DJs (and showing look-alikes) and resending with create."""
+    return jsonify({'ok': False, 'confirm_new_djs': e.names, 'similar': e.suggestions}), 409
+
+
+@app.post('/api/djs/check')
+def api_djs_check():
+    return jsonify(offspotify.check_djs(db(), offspotify.parse_dj_names(request.get_json().get('djs', ''))))
+
+
+@app.post('/api/show/<int:playlist_id>/meta')
+def api_show_meta(playlist_id):
+    """Note, image credit, image file and DJs of a show, whenever."""
+    f = request.form
+    con = db()
+    try:
+        names = offspotify.parse_dj_names(f.get('djs', ''))
+        if f.get('djs') is not None:
+            offspotify.set_show_djs(con, playlist_id, names, create=f.get('create') == '1')
+        offspotify.update_show(con, playlist_id, f.get('note', ''), f.get('credit', ''))
+        image = request.files.get('image')
+        if image and image.filename:
+            offspotify.save_image(offspotify.show_meta(con, playlist_id)['date'], image.filename, image.read())
+            import make_tiles
+            make_tiles.main()
+        con.commit()
+        return jsonify({'ok': True})
+    except offspotify.NewDJs as e:
+        con.rollback()
+        return _new_djs(e)
+    except ValueError as e:
+        con.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    finally:
+        con.close()
+
+
+@app.post('/api/show/<int:playlist_id>/dj')
+def api_show_add_dj(playlist_id):
+    """Somebody joined: add them to the show's DJs; returns their dj_id."""
+    j = request.get_json()
+    con = db()
+    try:
+        dj_id = offspotify.add_show_dj(con, playlist_id, ' '.join(j.get('name', '').split()), create=bool(j.get('create')))
+        con.commit()
+        return jsonify({'ok': True, 'dj_id': dj_id})
+    except offspotify.NewDJs as e:
+        con.rollback()
+        return _new_djs(e)
+    finally:
+        con.close()
 
 
 @app.post('/api/dj')
@@ -100,23 +152,22 @@ def api_new_show():
     f = request.form
     con = db()
     try:
+        names = offspotify.parse_dj_names(f.get('djs', ''))
+        new = [c for c in offspotify.check_djs(con, names) if c['dj_id'] is None]
+        if new and f.get('create') != '1':  # ask before making a show with DJs nobody has heard of
+            return _new_djs(offspotify.NewDJs([c['name'] for c in new], {c['name']: c['similar'] for c in new}))
         pid = offspotify.create_show(con, f.get('date'), f.get('note', ''), f.get('credit', ''))
+        offspotify.set_show_djs(con, pid, names, create=True)
         image = request.files.get('image')
         if image and image.filename:
             offspotify.save_image(f.get('date'), image.filename, image.read())
         con.commit()
+        return jsonify({'ok': True, 'playlist_id': pid})
     except ValueError as e:
         con.rollback()
         return jsonify({'ok': False, 'error': str(e)}), 400
     finally:
         con.close()
-    note = ''
-    if f.get('djs', '').strip():
-        session = models.get_session(DB, create_all=False)
-        ok = load_djs.add(f"{f['date']} {f['djs'].strip()}", commit=True, session=session)
-        session.close()
-        note = '' if ok else "The show is made, but the DJs line wasn't understood; add them with load_djs.py."
-    return jsonify({'ok': True, 'playlist_id': pid, 'note': note})
 
 
 JOB = {'running': False, 'lines': []}
@@ -180,7 +231,7 @@ PAGE = r"""<!doctype html>
   button.link { border:0; background:none; color:var(--accent); padding:2px 6px; }
   h1 { font-size:1.3rem; margin:0 0 12px; }
   .bar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px; }
-  .note { background:var(--off); border-radius:6px; padding:8px 12px; margin:8px 0 16px; white-space:pre-wrap; }
+  .note { background:var(--off); border-radius:6px; padding:8px 12px; margin:8px 0 16px; }
   .gap { text-align:center; margin:0; height:10px; position:relative; }
   .gap button { position:absolute; left:50%; transform:translate(-50%,-50%); top:50%; font-size:.8rem; padding:0 10px; opacity:.25; }
   .gap:hover button, .gap button:focus, .gap.open button { opacity:1; }
@@ -195,7 +246,7 @@ PAGE = r"""<!doctype html>
   .hit span { flex:1; } .hit small { color:var(--ink2); }
   pre#job { white-space:pre-wrap; font-size:.8rem; background:var(--off); border-radius:6px; padding:8px; max-height:14em; overflow:auto; }
   form.show { border:2px solid var(--accent); border-radius:8px; padding:12px; margin:8px 0 16px; display:grid; gap:8px; }
-  select.pick { font-size:.8rem; padding:2px 4px; max-width:7em; color:var(--ink2); }
+  select.pick { font-size:.8rem; padding:2px 4px; max-width:8em; color:var(--ink2); }
   .msg { font-size:.9rem; color:var(--ink2); } .err { color:var(--accent); }
   @media (max-width:560px) { form.add { grid-template-columns:1fr; } }
 </style></head><body><main>
@@ -206,7 +257,7 @@ PAGE = r"""<!doctype html>
 <pre id="job" hidden></pre><div id="newform"></div><div id="note"></div><div id="list"></div>
 <datalist id="artists"></datalist>
 <script>
-let pid = null, tracks = [], djs = [], lastDj = '', dirty = false, openAt = null, editing = null;
+let pid = null, tracks = [], djs = [], meta = {}, lastDj = '', dirty = false, openAt = null, editing = null;
 const $ = s => document.querySelector(s);
 const esc = s => (s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const dur = ms => ms ? Math.floor(ms/60000) + ':' + String(Math.floor(ms/1000)%60).padStart(2,'0') : '';
@@ -218,17 +269,57 @@ async function loadShows() {
   $('#show').value = pid ?? shows[0].playlist_id;
   await loadShow();
 }
+function renderRoom(editing) {
+  if (editing) {
+    $('#note').innerHTML = `<form class="show meta"><b>Show details</b>
+      <label>Who was in the room, in the order they joined (anyone new gets confirmed first)<input name="djs" value="${esc(djs.map(d => d.name).join(', '))}"></label>
+      <label>Note<input name="note" value="${esc(meta.note)}"></label>
+      <label>Playlist image: what it is and who made it<input name="credit" value="${esc(meta.credit)}" placeholder="Blue jay by Charley Harper"></label>
+      <label>Image file ${meta.has_image ? '(there is one; choose another to replace it)' : '(none yet)'}<input type="file" name="image" accept="image/*"></label>
+      <div><button class="primary">Save</button> <button type="button" class="link" id="cancelmeta">Cancel</button> <span class="msg" id="metamsg"></span></div></form>`;
+    return;
+  }
+  $('#note').innerHTML = `<div class="note"><div><b>In the room:</b> ${djs.length ? djs.map(d => esc(d.name)).join(' → ') : '<i>nobody listed yet</i>'}
+    <button class="link" id="editshow">Edit show details</button></div>
+    ${meta.note ? `<div><b>Note:</b> ${esc(meta.note)}</div>` : ''}
+    ${meta.credit ? `<div><b>Playlist image:</b> ${esc(meta.credit)}${meta.has_image ? '' : ' <i>(no image file yet)</i>'}</div>` : (meta.has_image ? '' : '<div><i>No image or credit yet: you can add them once you find the bird.</i></div>')}</div>`;
+}
+function askNewDjs(r) {
+  const lines = r.confirm_new_djs.map(n => '• ' + n + (r.similar[n] && r.similar[n].length ? ` (did you mean ${r.similar[n].join(' or ')}?)` : ''));
+  return confirm('Not in the DJ list yet:\n' + lines.join('\n') + '\n\nOK creates them as new DJs. Cancel lets you fix the spelling.');
+}
+async function postForm(url, fd) {  // asks before creating DJs nobody has heard of
+  let r = await (await fetch(url, {method: 'POST', body: fd})).json();
+  if (r.confirm_new_djs) {
+    if (!askNewDjs(r)) return {ok: false, error: 'Not saved: fix the DJ names and try again.'};
+    fd.set('create', '1');
+    r = await (await fetch(url, {method: 'POST', body: fd})).json();
+  }
+  return r;
+}
+async function newDj() {  // somebody joined mid-show; returns their dj_id or null
+  const name = (prompt('Who joined?') || '').trim();
+  if (!name) return null;
+  let r = await post(`/api/show/${pid}/dj`, {name});
+  if (r.confirm_new_djs) {
+    if (!askNewDjs(r)) return null;
+    r = await post(`/api/show/${pid}/dj`, {name, create: true});
+  }
+  if (!r.ok) { alert(r.error || 'could not add'); return null; }
+  djs = (await (await fetch('/api/show/' + pid)).json()).djs; dirty = true;
+  renderRoom();
+  return r.dj_id;
+}
 async function loadShow() {
   pid = +$('#show').value;
   const data = await (await fetch('/api/show/' + pid)).json();
   tracks = data.tracks; djs = data.djs;
-  const opt = $('#show').selectedOptions[0];
-  const note = opt.dataset.note.replace(/^\s*What we played for each other on [\d\/]+\.?\s*/, '').split('Playlist image:')[0].trim();
-  $('#note').innerHTML = note ? `<div class="note"><b>The show's note:</b> ${esc(note)}</div>` : '';
+  meta = data.meta;
+  renderRoom();
   $('#count').textContent = tracks.length + ' tracks';
   render();
 }
-const djOptions = sel => '<option value="">—</option>' + djs.map(d => `<option value="${d.dj_id}" ${String(d.dj_id) === String(sel) ? 'selected' : ''}>${esc(d.name)}</option>`).join('');
+const djOptions = sel => '<option value="">—</option>' + djs.map(d => `<option value="${d.dj_id}" ${String(d.dj_id) === String(sel) ? 'selected' : ''}>${esc(d.name)}</option>`).join('') + '<option value="__new">＋ someone new…</option>';
 function gap(i) {
   if (openAt === i) return `<div class="gap open"></div>` + form({}, i);
   return `<div class="gap"><button data-add="${i}">＋ add here</button></div>`;
@@ -243,7 +334,7 @@ function form(v, at) {
     <label>Artist (several: separate with ;)<input name="artist" list="artists" value="${esc(v.artist)}" required></label>
     <label>Length (m:ss, optional)<input name="duration" value="${esc(v.duration)}" placeholder="3:45"></label>
     <label>Album (optional)<input name="album" value="${esc(v.album)}"></label>
-    ${djs.length ? `<label>Picked by (optional)<select name="dj_id">${djOptions(v.dj_id ?? (edit ? '' : lastDj))}</select></label>` : ''}
+    <label>Picked by (optional)<select name="dj_id">${djOptions(v.dj_id ?? (edit ? '' : lastDj))}</select></label>
     <div class="wide"><button class="primary">${edit ? 'Save changes' : 'Add to the show'}</button>
       <button type="button" class="link" data-cancel>Cancel</button> <span class="msg" data-msg></span></div></form>`;
 }
@@ -253,7 +344,7 @@ function render() {
     if (editing === i) { h += form({title:t.name, artist:t.artists, url:t.external_url, duration:dur(t.duration_ms), album:t.album, dj_id:t.dj_id ?? ''}, i); }
     else h += `<div class="row ${t.off ? 'off' : ''}"><span class="n">${i+1}</span><span class="t">${esc(t.name)}</span>
       <span class="a">${esc(t.artists)}</span><span class="d">${dur(t.duration_ms)}</span>
-      ${djs.length ? `<select class="pick" data-seq="${t.sequence}" title="Picked by">${djOptions(t.dj_id ?? '')}</select>` : ''}
+      <select class="pick" data-seq="${t.sequence}" title="Who picked this">${djOptions(t.dj_id ?? '')}</select>
       ${t.off ? `<button class="link" data-edit="${i}">edit</button><button class="link" data-remove="${i}">remove</button>` : ''}</div>`;
     h += gap(i + 1);
   });
@@ -333,16 +424,26 @@ $('#newshow').addEventListener('click', () => {
     <label>Note (optional; what happened, who was new, what you'd like remembered)<input name="note"></label>
     <label>Playlist image: what it is and who made it (optional)<input name="credit" placeholder="Blue jay by Charley Harper"></label>
     <label>Image file (optional)<input type="file" name="image" accept="image/*"></label>
-    <label>Who was in the room, in order (optional)<input name="djs" placeholder="Heath, Joe"></label>
+    <label>Who was in the room so far, in order (add anyone who joins later; new names get confirmed)<input name="djs" placeholder="Heath, Joe"></label>
     <div><button class="primary">Make the show</button> <button type="button" class="link" id="cancelshow">Cancel</button> <span class="msg" id="showmsg"></span></div></form>`;
 });
-document.addEventListener('click', e => { if (e.target.id === 'cancelshow') $('#newform').innerHTML = ''; });
+document.addEventListener('click', e => {
+  if (e.target.id === 'cancelshow') $('#newform').innerHTML = '';
+  if (e.target.id === 'editshow') renderRoom(true);
+  if (e.target.id === 'cancelmeta') renderRoom();
+});
 document.addEventListener('submit', async e => {
-  if (!e.target.classList.contains('show')) return;
+  if (!e.target.classList.contains('meta')) return;
   e.preventDefault();
-  const r = await (await fetch('/api/show', {method: 'POST', body: new FormData(e.target)})).json();
+  const r = await postForm(`/api/show/${pid}/meta`, new FormData(e.target));
+  if (!r.ok) { $('#metamsg').innerHTML = `<span class="err">${esc(r.error)}</span>`; return; }
+  dirty = true; await loadShows();
+});
+document.addEventListener('submit', async e => {
+  if (!e.target.classList.contains('show') || e.target.classList.contains('meta')) return;
+  e.preventDefault();
+  const r = await postForm('/api/show', new FormData(e.target));
   if (!r.ok) { $('#showmsg').innerHTML = `<span class="err">${esc(r.error)}</span>`; return; }
-  if (r.note) alert(r.note);
   $('#newform').innerHTML = ''; pid = r.playlist_id; await loadShows();
 });
 $('#finish').addEventListener('click', async () => {
@@ -357,9 +458,19 @@ $('#finish').addEventListener('click', async () => {
   poll();
 });
 document.addEventListener('change', async e => {
-  if (!e.target.classList.contains('pick')) return;
-  const r = await post('/api/dj', {playlist_id: pid, sequence: +e.target.dataset.seq, dj_id: e.target.value});
-  if (!r.ok) alert(r.error); else dirty = true;
+  const el = e.target;
+  const isPick = el.classList.contains('pick'), isForm = el.name === 'dj_id';
+  if (!isPick && !isForm) return;
+  if (el.value === '__new') {
+    const id = await newDj();
+    if (isPick) { el.innerHTML = djOptions(id || ''); if (!id) return; el.value = id; }
+    else { el.innerHTML = djOptions(id || ''); return; }
+  }
+  if (isPick) {
+    const r = await post('/api/dj', {playlist_id: pid, sequence: +el.dataset.seq, dj_id: el.value});
+    if (!r.ok) alert(r.error); else dirty = true;
+    await loadShow();
+  }
 });
 $('#show').addEventListener('change', () => { openAt = editing = null; loadShow(); });
 $('#rebuild').addEventListener('click', async () => {

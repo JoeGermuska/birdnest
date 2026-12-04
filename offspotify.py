@@ -408,3 +408,102 @@ def save_image(show_date, filename, data):
             pass
     with open(os.path.join(IMAGES_DIR, show_date + ext), 'wb') as out:
         out.write(data)
+
+
+# --- a show's details, editable any time ------------------------------------------------------------------------
+
+class NewDJs(ValueError):
+    """Names that aren't DJs yet: the caller should confirm before creating them."""
+    def __init__(self, names, suggestions):
+        super().__init__('new DJs: ' + ', '.join(names))
+        self.names, self.suggestions = names, suggestions
+
+
+def parse_dj_names(text):
+    """'Heath, Joe' to ['Heath', 'Joe'], in order, no repeats (ignoring case)."""
+    out, seen = [], set()
+    for n in re.split(r'[,;]', text or ''):
+        n = ' '.join(n.split())
+        if n and n.lower() not in seen:
+            seen.add(n.lower())
+            out.append(n)
+    return out
+
+
+def check_djs(con, names):
+    """[{'name' (as spelled in the database when known), 'dj_id' or None, 'similar': [names]}] for what was typed."""
+    import difflib
+    known = {r['name'].lower(): (r['dj_id'], r['name']) for r in con.execute("select dj_id, name from dj")}
+    out = []
+    for n in names:
+        if n.lower() in known:
+            out.append({'name': known[n.lower()][1], 'dj_id': known[n.lower()][0], 'similar': []})
+        else:
+            near = difflib.get_close_matches(n.lower(), list(known), n=3, cutoff=0.6)
+            near += [k for k in known if k.startswith(n.lower()) and k not in near]
+            out.append({'name': n, 'dj_id': None, 'similar': [known[k][1] for k in near][:4]})
+    return out
+
+
+def set_show_djs(con, playlist_id, names, create=False):
+    """Make `names` (in order) the show's DJs, keeping notes like "first time!" for those who stay. A name that isn't a
+    DJ yet raises NewDJs unless create=True. A DJ left with no shows at all is dropped (as load_djs does)."""
+    checked = check_djs(con, names)
+    new = [c for c in checked if c['dj_id'] is None]
+    if new and not create:
+        raise NewDJs([c['name'] for c in new], {c['name']: c['similar'] for c in new})
+    notes = {r['dj_id']: r['note'] for r in con.execute("select dj_id, note from show_dj where playlist_id = ?", (playlist_id,))}
+    con.execute("delete from show_dj where playlist_id = ?", (playlist_id,))
+    for seq, c in enumerate(checked):
+        dj_id = c['dj_id']
+        if dj_id is None:
+            base = slug(c['name'])
+            slugs = {r[0] for r in con.execute("select slug from dj")}
+            unique = base if base not in slugs else next(f'{base}-{i}' for i in range(2, 99) if f'{base}-{i}' not in slugs)
+            dj_id = con.execute("insert into dj (name, slug) values (?, ?)", (c['name'], unique)).lastrowid
+        con.execute("insert into show_dj (playlist_id, dj_id, sequence, note) values (?, ?, ?, ?)",
+                    (playlist_id, dj_id, seq, notes.get(dj_id)))
+    con.execute("update playlist_track set dj_id = null where playlist_id = ? and dj_id not in "
+                "(select dj_id from show_dj where playlist_id = ?)", (playlist_id, playlist_id))
+    con.execute("delete from dj where dj_id not in (select dj_id from show_dj)")
+
+
+def add_show_dj(con, playlist_id, name, create=False):
+    """Someone joined: append them to the show's DJs (NewDJs if they aren't a DJ yet and create is False)."""
+    names = [d['name'] for d in show_djs(con, playlist_id)]
+    found = check_djs(con, [name])[0]
+    if found['name'].lower() not in {n.lower() for n in names}:
+        names.append(found['name'])
+    set_show_djs(con, playlist_id, names, create)
+    return check_djs(con, [name])[0]['dj_id']
+
+
+PLAYED_ON = re.compile(r'^\s*What we played for each other on [\d/]+\.?\s*')
+
+
+def show_meta(con, playlist_id):
+    """{'date', 'note', 'credit', 'image'} from a show's description, split the way the show page does."""
+    import html as _html
+    row = con.execute("select date, description from playlist where playlist_id = ?", (playlist_id,)).fetchone()
+    text = PLAYED_ON.sub('', _html.unescape(row['description'] or ''))
+    note, _, credit = text.partition('Playlist image:')
+    image = next((e for e in ('jpg', 'jpeg', 'png', 'webp') if os.path.exists(os.path.join(IMAGES_DIR, f"{row['date']}.{e}"))), None)
+    return {'date': row['date'], 'note': ' '.join(note.split()), 'credit': ' '.join(credit.split()).rstrip('.') if credit else '',
+            'has_image': bool(image)}
+
+
+def update_show(con, playlist_id, note, credit):
+    """Rewrite a show's note and image credit in its description, keeping the "What we played for each other on <date>."
+    opening it already had (or making one)."""
+    import html as _html
+    from datetime import date as _date
+    row = con.execute("select date, description from playlist where playlist_id = ?", (playlist_id,)).fetchone()
+    old = _html.unescape(row['description'] or '')
+    opening = PLAYED_ON.match(old)
+    d = _date.fromisoformat(row['date'])
+    text = (opening.group(0).strip() if opening else f"What we played for each other on {d.month}/{d.day}/{d.year}.")
+    if note.strip():
+        text += ' ' + ' '.join(note.split())
+    if credit.strip():
+        text += ' Playlist image: ' + ' '.join(credit.split())
+    con.execute("update playlist set description = ? where playlist_id = ?", (text, playlist_id))
