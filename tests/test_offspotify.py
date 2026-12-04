@@ -72,11 +72,14 @@ def test_the_same_video_on_two_nights_is_one_track(con):
 def test_remove_closes_the_gap_and_leaves_no_litter(con):
     pid = a_show(con)
     before = offspotify.show_tracks(con, pid)
+    counts = lambda: [con.execute(f"select count(*) from {t} where spotify_id like 'off-%'").fetchone()[0]
+                      for t in ('track', 'artist', 'album')]
+    start = counts()
     offspotify.insert_track(con, pid, 2, 'Imaginary Song', 'Nobody Known', '', '', 'An Album')
+    assert counts() == [n + 1 for n in start]
     offspotify.remove_track(con, pid, 2)
     assert offspotify.show_tracks(con, pid) == before
-    for table, where in (('track', "spotify_id like 'off-%'"), ('artist', "spotify_id like 'off-%'"), ('album', "spotify_id like 'off-%'")):
-        assert con.execute(f"select count(*) from {table} where {where}").fetchone()[0] == 0
+    assert counts() == start
 
 
 def test_a_spotify_track_cant_be_removed_here(con):
