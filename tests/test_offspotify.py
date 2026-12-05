@@ -328,3 +328,24 @@ def test_a_note_edit_keeps_an_opening_that_names_who_played(con):
     offspotify.update_show(con, pid, 'Hello.', 'A bird by B')
     text = con.execute("select description from playlist where playlist_id = ?", (pid,)).fetchone()[0]
     assert text == 'What Heath & Joe played for each other on 3/4/2021. Hello. Playlist image: A bird by B'
+
+
+def test_a_hand_entered_year_counts_for_song_age_and_survives_an_edit(con):
+    pid = a_show(con)
+    offspotify.insert_track(con, pid, 0, 'Imaginary Song', 'Nobody Known', '', '3:00', year='1965')
+    con.commit()
+    h = factoids.History(path_of(con))
+    tid = h.show_tracks[pid][0]
+    assert h.release_year(tid) == 1965 and h.track_released[tid][1] == 'entered'
+    assert offspotify.show_tracks(con, pid)[0]['year'] == 1965
+    offspotify.edit_track(con, pid, 0, 'Imaginary Song', 'Nobody Known', '', '3:00', year='1966')
+    assert offspotify.show_tracks(con, pid)[0]['year'] == 1966
+    offspotify.edit_track(con, pid, 0, 'Imaginary Song', 'Nobody Known', '', '3:00')
+    assert offspotify.show_tracks(con, pid)[0]['year'] is None
+
+
+def test_a_bad_year_is_refused(con):
+    pid = a_show(con)
+    for bad in ('65', 'abcd', '1700', '3000'):
+        with pytest.raises(ValueError):
+            offspotify.insert_track(con, pid, 0, 'Imaginary Song', 'Nobody Known', year=bad)

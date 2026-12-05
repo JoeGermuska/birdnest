@@ -191,7 +191,7 @@ def _write(fn):
 
 
 def _fields(j):
-    return (j.get('title'), j.get('artist'), j.get('url') or '', j.get('duration') or '', j.get('album') or '', int(j['dj_id']) if j.get('dj_id') else None)
+    return (j.get('title'), j.get('artist'), j.get('url') or '', j.get('duration') or '', j.get('album') or '', int(j['dj_id']) if j.get('dj_id') else None, j.get('year') or None)
 
 
 @app.post('/api/insert')
@@ -464,6 +464,7 @@ function form(v, at) {
       <label>Artist (several: separate with ;)<input name="artist" list="artists" value="${esc(v.artist)}" required></label>
       <label>Length (m:ss, optional)<input name="duration" value="${esc(v.duration)}" placeholder="3:45"></label>
       <label>Album (optional)<input name="album" value="${esc(v.album)}"></label>
+      <label title="The year of the recording or performance, if you know it. The site uses it for song age (Era).">Year (optional)<input name="year" value="${esc(String(v.year ?? ''))}" inputmode="numeric" maxlength="4" placeholder="1965"></label>
     </div>
     <label title="Guessed from who followed the previous picker earlier in this show">Picked by (optional)<select name="dj_id">${djOptions(v.dj_id ?? (edit ? '' : guessDj(at)))}</select></label>
     <div class="wide"><button class="primary" data-submit ${edit ? '' : 'hidden'}>${edit ? 'Save changes' : 'Add to the show'}</button>
@@ -472,7 +473,7 @@ function form(v, at) {
 function render() {
   let h = gap(0);
   tracks.forEach((t, i) => {
-    if (editing === i) { h += form({title:t.name, artist:t.artists, url:t.external_url, duration:dur(t.duration_ms), album:t.album, dj_id:t.dj_id ?? ''}, i); }
+    if (editing === i) { h += form({title:t.name, artist:t.artists, url:t.external_url, duration:dur(t.duration_ms), album:t.album, year:t.year, dj_id:t.dj_id ?? ''}, i); }
     else h += `<div class="row ${t.off ? 'off' : ''}"><span class="n">${i+1}</span><span class="t">${esc(t.name)}</span>
       <span class="a">${esc(t.artists)}</span><span class="d">${dur(t.duration_ms)}</span>
       <select class="pick" data-seq="${t.sequence}" title="Who picked this">${djOptions(t.dj_id ?? '')}</select>

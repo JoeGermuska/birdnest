@@ -248,12 +248,15 @@ class History:
         self.track_released = {}  # track_id -> (YYYY[-MM[-DD]], 'musicbrainz' | 'musicbrainz-album' | 'spotify')
         rec = 'm.first_release_date' if has('mb_recording') else 'null'
         alb = 'ma.first_release_date' if has('mb_album') else 'null'
-        for r in con.execute(f"""select t.track_id, {rec} rec, {alb} alb, al.{'release_date' if 'release_date' in cols else 'name'} sp
+        has_year = 'year' in {c[1] for c in con.execute('pragma table_info(track)')}
+        for r in con.execute(f"""select t.track_id, {'t.year' if has_year else 'null'} entered, {rec} rec, {alb} alb, al.{'release_date' if 'release_date' in cols else 'name'} sp
                 from track t left join album al using(album_id)
                 {'left join mb_recording m using(track_id)' if has('mb_recording') else ''}
                 {'left join mb_album ma on ma.album_id = t.album_id' if has('mb_album') else ''}"""):
             best = best_release([(r['rec'], 'musicbrainz'), (r['alb'], 'musicbrainz-album'),
                                  (r['sp'] if 'release_date' in cols else None, 'spotify')])
+            if r['entered']:  # a year typed in by hand (add_web.py) is the word on a song with no release data of its own
+                best = (str(r['entered']), 'entered') if not best else best
             if best:
                 self.track_released[r['track_id']] = best
         # Labels (enrich_mb_labels.py): what MusicBrainz knows about each, and each album's original label

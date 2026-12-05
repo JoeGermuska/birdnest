@@ -28,6 +28,9 @@ def add_columns(sqlite_filepath='birdnest.db'):
     if cols and 'external_url' not in cols:
         con.execute("alter table track add column external_url varchar")
         con.commit()
+    if cols and 'year' not in cols:  # a year entered by hand for a song with no release data (add_web.py)
+        con.execute("alter table track add column year integer")
+        con.commit()
     cols = {r[1] for r in con.execute("pragma table_info(playlist_track)")}
     if cols and 'dj_id' not in cols:  # who picked the track, when known (add_web.py)
         con.execute("alter table playlist_track add column dj_id integer references dj(dj_id)")
@@ -418,6 +421,7 @@ class Track(Base):
     spotify_url = Column(String)
     preview_url = Column(String)
     external_url = Column(String) # where an off-Spotify track can be heard (YouTube, say)
+    year = Column(Integer) # a year entered by hand (performance or recording) for a song without release data
     explicit = Column(Boolean)
     album_id = Column(Integer, ForeignKey('album.album_id'))
     features = relationship('AudioFeatures', uselist=False, back_populates='track')
