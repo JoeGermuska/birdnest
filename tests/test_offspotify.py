@@ -294,3 +294,27 @@ def test_the_pages_script_parses():
         f.write(script)
     result = subprocess.run([shutil_which, '--check', f.name], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+def test_show_rows_say_who_picked(con):
+    pid = a_show(con)
+    dj = con.execute("select dj_id, slug from dj join show_dj using(dj_id) where playlist_id = ? limit 1", (pid,)).fetchone()
+    con.execute("update playlist_track set dj_id = ? where playlist_id = ? and sequence = 1", (dj['dj_id'], pid))
+    con.commit()
+    rows = factoids.History(path_of(con)).show_rows(pid)
+    assert rows[1]['picker']['slug'] == dj['slug']
+    assert rows[0]['picker'] is None and all(r['picker'] is None for r in rows[2:])
+
+
+def test_the_show_page_has_a_picked_by_column_only_where_picks_are_known():
+    import app as site
+    c = site.app.test_client()
+    h = factoids.get_history()
+    with_picks = next((h.show_dates[p] for p in h.show_tracks if any(h.show_picks[p])), None)
+    assert with_picks, 'the committed database has no show with picks'
+    page = c.get(f'/playlist/{with_picks}').get_data(as_text=True)
+    assert '<th class="picker">Picked by</th>' in page and 'class="picker"' in page
+    without = next(h.show_dates[p] for p in h.show_tracks if not any(h.show_picks[p]) and h.show_room(p))
+    other = c.get(f'/playlist/{without}').get_data(as_text=True)
+    assert 'Picked by' not in other and 'know who picked which track' in other
+    assert 'Who picked each track is in the table' in page

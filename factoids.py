@@ -212,9 +212,12 @@ class History:
                     self.show_djs[r['playlist_id']].append((r['dj_id'], r['note']))
 
         self.show_tracks = defaultdict(list)  # playlist_id -> [track_id] in order
-        for r in con.execute("select playlist_id, track_id from playlist_track order by playlist_id, sequence"):
+        self.show_picks = defaultdict(list)  # playlist_id -> [dj_id or None], alongside show_tracks (see add_web.py)
+        pick = 'dj_id' if 'dj_id' in {c[1] for c in con.execute("pragma table_info(playlist_track)")} else 'null'
+        for r in con.execute(f"select playlist_id, track_id, {pick} as pick from playlist_track order by playlist_id, sequence"):
             if r['playlist_id'] in self.show_dates:
                 self.show_tracks[r['playlist_id']].append(r['track_id'])
+                self.show_picks[r['playlist_id']].append(r['pick'] if r['pick'] in self.djs else None)
 
         # albums, with what MusicBrainz knows (enrich_mb_albums.py) when it's been looked up
         has = lambda t: con.execute("select 1 from sqlite_master where name = ?", (t,)).fetchone()
@@ -489,8 +492,9 @@ class History:
         return [{**self.tracks[t], 'artists': [self.artists[a] for a in self.track_artists[t]], 'notes': notes[t],
                  'album_page': self._album_page(t), 'label_page': self.album_label.get(self.tracks[t]['album_id']),
                  'label_name': self.labels[self.album_label[self.tracks[t]['album_id']]]['name']
-                 if self.tracks[t]['album_id'] in self.album_label else self.tracks[t]['label']}
-                for t in self.show_tracks[playlist_id]]
+                 if self.tracks[t]['album_id'] in self.album_label else self.tracks[t]['label'],
+                 'picker': self.djs[dj] if dj is not None else None}
+                for t, dj in zip(self.show_tracks[playlist_id], self.show_picks[playlist_id])]
 
     def _album_page(self, track_id):
         """The Spotify id an album page lives at, for a track's album (None if unknown)."""

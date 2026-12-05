@@ -4,6 +4,7 @@
 {% block title %}Playlist for {{ date }}{% endblock title %}
 
 {% block content %}
+    {% set has_picks = rows|selectattr('picker')|list|length > 0 %}
     <section class="playlist show">
         <nav class="show-nav">
             {% if prev_date %}<a href="{{ url_for('show_playlist', date_str=prev_date) }}">&larr; {{ prev_date }}</a>{% else %}<span></span>{% endif %}
@@ -19,7 +20,7 @@
                 </hgroup>
                 {% if caption.note %}<p class="show-description">{{ caption.note }}</p>{% endif %}
                 {{ action_row(url_for('radio_page', show=date.isoformat()), ([('Spotify', show.spotify_url)] if show.spotify_url else [])) }}
-                {% if room %}<p class="show-room" title="In the order they joined. We don't know who picked which track."><span class="novelty-label">In the room</span> {{ room_list(room) }}</p>{% endif %}
+                {% if room %}<p class="show-room" title="In the order they joined.{{ ' Who picked each track is in the table, where we know.' if has_picks else " We don't know who picked which track." }}"><span class="novelty-label">In the room</span> {{ room_list(room) }}</p>{% endif %}
                 <p class="show-meta">
                     {{ stats.tracks }} tracks · {{ stats.runtime_min // 60 }}h {{ '%02d' % (stats.runtime_min % 60) }}m · {{ stats.artists }} artists
                 </p>
@@ -66,7 +67,7 @@
 
         <table class="show-tracks">
             <thead>
-                <tr><th>#</th><th>Track</th><th>Artist</th><th>Label</th><th class="num">Time</th><th>Notes</th></tr>
+                <tr><th>#</th><th>Track</th><th>Artist</th><th>Label</th><th class="num">Time</th>{% if has_picks %}<th class="picker">Picked by</th>{% endif %}<th>Notes</th></tr>
             </thead>
             <tbody>
                 {% for track in rows %}
@@ -81,6 +82,7 @@
                     <td>{% for artist in track.artists %}{% if not loop.first %}, {% endif %}<a href="{{ url_for('artist', spotify_id=artist.spotify_id) }}">{{ artist.name }}</a>{% endfor %}</td>
                     <td class="label">{% if track.label_page %}<a href="{{ url_for('label', mbid=track.label_page) }}">{{ track.label_name }}</a>{% else %}{{ track.label_name or '' }}{% endif %}</td>
                     <td class="num">{% if track.duration_ms %}{{ track.duration_ms // 60000 }}:{{ '%02d' % (track.duration_ms // 1000 % 60) }}{% endif %}</td>
+                    {% if has_picks %}<td class="picker">{% if track.picker %}<a href="{{ url_for('dj', slug=track.picker.slug) }}">{{ track.picker.name }}</a>{% endif %}</td>{% endif %}
                     <td class="notes">
                         {% if n %}
                         {% for name in n.debut_artists %}<span class="badge badge-debut" title="First time {{ name }} was played">debut{% if track.artists|length > 1 %}: {{ name }}{% endif %}</span>{% endfor %}
