@@ -22,7 +22,7 @@
                 {{ action_row(url_for('radio_page', show=date.isoformat()), ([('Spotify', show.spotify_url)] if show.spotify_url else [])) }}
                 {% if room %}<p class="show-room" title="In the order they joined.{{ ' Who picked each track is in the table, where we know.' if has_picks else " We don't know who picked which track." }}"><span class="novelty-label">In the room</span> {{ room_list(room) }}</p>{% endif %}
                 <p class="show-meta">
-                    {{ stats.tracks }} tracks · {{ stats.runtime_min // 60 }}h {{ '%02d' % (stats.runtime_min % 60) }}m · {{ stats.artists }} artists
+                    {{ stats.tracks }} tracks · {{ stats.runtime_min // 60 }}h {{ '%02d' % (stats.runtime_min % 60) }}m · {{ stats.artists }} artists{% if stats.off_spotify %} · <span class="off-spotify-count" title="Played from YouTube or elsewhere; they count like any other track. Their red play icon plays them.">{{ stats.off_spotify }} not on Spotify</span>{% endif %}
                 </p>
                 <div class="novelty" title="{{ (stats.new_artists * 100)|round|int }}% of this show's artists had never been played before; {{ (stats.repeats * 100)|round|int }}% of its songs were heard on earlier shows, which counts a little against it. Dots are the {{ stats.novelty_peers|length }} shows around this one.">
                     <span class="novelty-label">Novelty</span>

@@ -174,7 +174,7 @@ class History:
             self.track_artists[r['track_id']].append(r['artist_id'])
 
         self.tracks = {r['track_id']: dict(r) for r in con.execute(
-            f"""select t.track_id, t.name, t.duration_ms, t.isrc_id, t.album_id, t.spotify_url,
+            f"""select t.track_id, t.name, t.duration_ms, t.isrc_id, t.album_id, t.spotify_url, t.spotify_id,
                       {'t.external_url' if 'external_url' in {c[1] for c in con.execute('pragma table_info(track)')} else 'null'} external_url,
                       al.name album, al.label
                from track t left join album al using(album_id)""")}
@@ -624,6 +624,7 @@ class History:
             'tracks': len(tids),
             'runtime_min': sum(self.tracks[t]['duration_ms'] or 0 for t in tids) // 60000,
             'artists': len({a for t in tids for a in self.track_artists[t]}),
+            'off_spotify': sum(1 for t in tids if (self.tracks[t]['spotify_id'] or '').startswith('off-')),
             'novelty': self.novelty.get(playlist_id, 0),
             'new_artists': self.new_artists.get(playlist_id, 0),
             'repeats': self.repeats.get(playlist_id, 0),
@@ -868,7 +869,7 @@ class History:
                 if artist_id in self.track_artists[t]:
                     r = by_rec.setdefault(self.recording_key(t), {
                         'name': self.tracks[t]['name'], 'album': self.tracks[t]['album'], 'album_page': self._album_page(t),
-                        'spotify_url': self.tracks[t]['spotify_url'], 'dates': [],
+                        'spotify_url': self.tracks[t]['spotify_url'], 'external_url': self.tracks[t]['external_url'], 'dates': [],
                         'others': [self.artists[a] for a in self.track_artists[t] if a != artist_id]})
                     r['dates'].append(self.show_dates[pid])
         track_rows = sorted(by_rec.values(), key=lambda r: r['dates'][-1], reverse=True)
