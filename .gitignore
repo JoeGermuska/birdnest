@@ -18,3 +18,4 @@ __pycache__/
 static/images/tiles/
 writing_crawl.db*
 youtube_api_key.txt
+.cache-export

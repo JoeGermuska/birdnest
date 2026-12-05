@@ -13,8 +13,9 @@ import html
 import sys
 import threading
 
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, redirect, request, send_file
 
+import export_spotify
 import finish
 import offspotify
 
@@ -42,6 +43,67 @@ def api_show(playlist_id):
 def _new_djs(e):
     """A 409 the page answers by asking whether to create these DJs (and showing look-alikes) and resending with create."""
     return jsonify({'ok': False, 'confirm_new_djs': e.names, 'similar': e.suggestions}), 409
+
+
+@app.get('/api/image/<date>')
+def api_image(date):
+    """The show's picture, for the details box."""
+    path = offspotify.image_path(date) if date.replace('-', '').isdigit() else None
+    if not path:
+        return ('', 404)
+    return send_file(path, max_age=0)
+
+
+# --- sending a show to Spotify (export_spotify.py) ---------------------------------------------------------------
+
+def _port():
+    return int(request.environ.get('SERVER_PORT') or 5051)
+
+
+def _spotify_login():
+    """The JSON that tells the page to go log in to Spotify."""
+    try:
+        url = export_spotify.auth_manager(_port()).get_authorize_url()
+    except Exception as e:  # no SPOTIPY_CLIENT_ID / SPOTIPY_CLIENT_SECRET in this shell
+        return jsonify({'ok': False, 'error': f'Can\'t log in to Spotify from here: {e}'}), 400
+    return jsonify({'ok': False, 'login': url}), 401
+
+
+@app.get('/spotify/callback')
+def spotify_callback():
+    code = request.args.get('code')
+    if code:
+        export_spotify.auth_manager(_port()).get_access_token(code, as_dict=False, check_cache=False)
+    return redirect('/')
+
+
+@app.get('/api/export/<int:playlist_id>')
+def api_export_preview(playlist_id):
+    """What sending would do, for the page to confirm."""
+    con = db()
+    p = export_spotify.plan(con, playlist_id)
+    return jsonify({'name': p['name'], 'description': p['description'], 'count': len(p['uris']), 'warnings': p['warnings'],
+                    'missing': [{'title': t, 'artists': a} for t, a, _ in p['missing']], 'spotify_url': p['spotify_url'],
+                    'has_image': bool(offspotify.image_path(p['date']))})
+
+
+@app.post('/api/export/<int:playlist_id>')
+def api_export(playlist_id):
+    try:
+        sp = export_spotify.user_client(_port())
+    except Exception:
+        sp = None
+    if sp is None:
+        return _spotify_login()
+    con = db()
+    try:
+        return jsonify({'ok': True, **export_spotify.send(sp, con, playlist_id, update=bool((request.get_json() or {}).get('update')))})
+    except ValueError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    except Exception as e:  # Spotify said no (permissions, rate limit, offline)
+        return jsonify({'ok': False, 'error': f'Spotify: {e}'}), 502
+    finally:
+        con.close()
 
 
 @app.post('/api/djs/check')
@@ -246,6 +308,10 @@ PAGE = r"""<!doctype html>
   .hits { grid-column:1/-1; display:grid; gap:4px; } .hit { display:flex; gap:8px; align-items:baseline; border:1px solid var(--line); border-radius:6px; padding:4px 8px; }
   .hit span { flex:1; } .hit small { color:var(--ink2); }
   #top { position:sticky; top:0; z-index:5; background:var(--bg); padding:8px 0 4px; border-bottom:1px solid var(--line); max-height:60vh; overflow-y:auto; margin-bottom:8px; }
+  .room { display:flex; gap:12px; align-items:flex-start; } .room .info { flex:1; min-width:0; }
+  form.show label { display:grid; gap:2px; font-size:.85rem; color:var(--ink2); } form.show input[type=text], form.show input:not([type]) { width:100%; box-sizing:border-box; color:var(--ink); font-size:1rem; }
+  .room img.cover { width:72px; height:72px; object-fit:cover; border-radius:6px; border:1px solid var(--line); flex:none; }
+  .room .cover.none { display:grid; place-items:center; width:72px; height:72px; border:1px dashed var(--line); border-radius:6px; color:var(--ink2); font-size:.7rem; text-align:center; flex:none; }
   #top .bar { margin-bottom:6px; } #top .note { margin:6px 0; } #top form.show { margin:6px 0; }
   #jobpanel { position:fixed; right:16px; bottom:16px; z-index:20; width:min(440px, calc(100vw - 32px)); background:var(--bg); border:1px solid var(--line);
     border-radius:8px; box-shadow:0 6px 24px rgba(0,0,0,.35); }
@@ -260,6 +326,7 @@ PAGE = r"""<!doctype html>
 <h1>Add tracks that aren't on Spotify</h1>
 <div id="top"><div class="bar"><select id="show"></select><button id="newshow">＋ New show</button><span class="msg" id="count"></span>
   <span style="flex:1"></span><span class="msg" id="dirty"></span><button id="rebuild" title="Makes the site's search find the tracks you added or changed (and refreshes its stats). Quick. Finish show does this too, so you only need it after small edits.">Update search</button>
+  <button id="send" title="Makes (or updates) this show's playlist on your Spotify: its tracks that are on Spotify, the description and the picture. Spotify can't put it in a folder; drag it into Bird Conferences yourself.">Send to Spotify</button>
   <button id="finish" class="primary" title="Everything load_playlist.py does after loading: artists, albums, MusicBrainz, Wikidata, tile, rebuild. Slow; runs in the background">Finish show</button></div>
 <div id="note"></div></div>
 <div id="newform"></div><div id="list"></div>
@@ -280,20 +347,30 @@ async function loadShows() {
   $('#show').value = pid ?? shows[0].playlist_id;
   await loadShow();
 }
+const coverUrl = () => `/api/image/${meta.date}?v=${imgV}`;
+const coverBox = () => meta.has_image ? `<img class="cover" id="cover" src="${coverUrl()}" alt="">` : '<div class="cover none" id="cover">no image yet</div>';
+let imgV = Date.now();
 function renderRoom(editing) {
   if (editing) {
     $('#note').innerHTML = `<form class="show meta"><b>Show details</b>
+      <div class="room">${coverBox()}<div class="info" style="display:grid;gap:8px">
       <label>Who was in the room, in the order they joined (anyone new gets confirmed first)<input name="djs" value="${esc(djs.map(d => d.name).join(', '))}"></label>
       <label>Note<input name="note" value="${esc(meta.note)}"></label>
       <label>Playlist image: what it is and who made it<input name="credit" value="${esc(meta.credit)}" placeholder="Blue jay by Charley Harper"></label>
-      <label>Image file ${meta.has_image ? '(there is one; choose another to replace it)' : '(none yet)'}<input type="file" name="image" accept="image/*"></label>
+      <label>Image file ${meta.has_image ? '(choose another to replace the one shown)' : '(none yet)'}<input type="file" name="image" accept="image/*"></label></div></div>
       <div><button class="primary">Save</button> <button type="button" class="link" id="cancelmeta">Cancel</button> <span class="msg" id="metamsg"></span></div></form>`;
+    $('#note input[name=image]').addEventListener('change', e => {  // show the new picture before saving
+      const f = e.target.files[0]; if (!f) return;
+      const box = $('#cover'), img = document.createElement('img');
+      img.className = 'cover'; img.id = 'cover'; img.src = URL.createObjectURL(f); box.replaceWith(img);
+    });
     return;
   }
-  $('#note').innerHTML = `<div class="note"><div><b>In the room:</b> ${djs.length ? djs.map(d => esc(d.name)).join(' → ') : '<i>nobody listed yet</i>'}
+  $('#note').innerHTML = `<div class="note room">${coverBox()}<div class="info"><div><b>In the room:</b> ${djs.length ? djs.map(d => esc(d.name)).join(' → ') : '<i>nobody listed yet</i>'}
     <button class="link" id="editshow">Edit show details</button></div>
     ${meta.note ? `<div><b>Note:</b> ${esc(meta.note)}</div>` : ''}
-    ${meta.credit ? `<div><b>Playlist image:</b> ${esc(meta.credit)}${meta.has_image ? '' : ' <i>(no image file yet)</i>'}</div>` : (meta.has_image ? '' : '<div><i>No image or credit yet: you can add them once you find the bird.</i></div>')}</div>`;
+    ${meta.credit ? `<div><b>Playlist image:</b> ${esc(meta.credit)}${meta.has_image ? '' : ' <i>(no image file yet)</i>'}</div>` : (meta.has_image ? '' : '<div><i>No image or credit yet: you can add them once you find the bird.</i></div>')}
+    ${meta.spotify_url ? `<div><b>On Spotify:</b> <a href="${esc(meta.spotify_url)}" target="_blank" rel="noopener">${esc(meta.spotify_url)}</a></div>` : ''}</div></div>`;
 }
 function askNewDjs(r) {
   const lines = r.confirm_new_djs.map(n => '• ' + n + (r.similar[n] && r.similar[n].length ? ` (did you mean ${r.similar[n].join(' or ')}?)` : ''));
@@ -325,7 +402,7 @@ async function loadShow() {
   pid = +$('#show').value;
   const data = await (await fetch('/api/show/' + pid)).json();
   tracks = data.tracks; djs = data.djs;
-  meta = data.meta;
+  meta = data.meta; imgV = Date.now();
   renderRoom();
   $('#count').textContent = tracks.length + ' tracks';
   render();
@@ -513,6 +590,22 @@ async function pollJob() {  // the finish job's log, in the floating panel; also
   pre.textContent = j.lines.join('\n'); if (atEnd) pre.scrollTop = pre.scrollHeight;
   if (j.running) jobTimer = setTimeout(pollJob, 1500); else { dirty = false; render(); }
 }
+$('#send').addEventListener('click', async () => {
+  const p = await (await fetch('/api/export/' + pid)).json();
+  if (!p.count) { alert('None of this show\'s tracks are on Spotify, so there is nothing to send.'); return; }
+  const update = !!p.spotify_url;
+  const lines = [update ? 'This show is already on Spotify. Replace that playlist\'s tracks, description and picture?' : 'Make this playlist on your Spotify (public)?',
+    '', p.name, p.count + ' tracks' + (p.missing.length ? ', leaving out ' + p.missing.length + ' that are not on Spotify:' : '')]
+    .concat(p.missing.map(m => '   • ' + m.title + ' by ' + m.artists), ['', 'Description: ' + p.description, p.has_image ? 'The show\'s picture goes up as the cover.' : 'No picture for this show yet, so no cover.'], p.warnings.map(w => 'Note: ' + w));
+  if (!confirm(lines.join('\n'))) return;
+  $('#send').disabled = true; $('#send').textContent = 'Sending…';
+  const r = await post('/api/export/' + pid, {update});
+  $('#send').disabled = false; $('#send').textContent = 'Send to Spotify';
+  if (r.login) { if (confirm('First, log in to Spotify (you will come back here, then press Send to Spotify again).')) location.href = r.login; return; }
+  if (!r.ok) { alert(r.error || 'could not send'); return; }
+  await loadShow();
+  alert((r.created ? 'Made: ' : 'Updated: ') + r.url + '\n' + r.count + ' tracks.\nDrag it into the Bird Conferences folder in Spotify.' + (r.warnings.length ? '\n\n' + r.warnings.join('\n') : ''));
+});
 $('#finish').addEventListener('click', async () => {
   const r = await post('/api/finish', {playlist_id: pid});
   if (!r.ok) { alert(r.error); return; }
