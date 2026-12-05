@@ -80,6 +80,13 @@ def spotify_callback():
 @app.get('/api/export/<int:playlist_id>')
 def api_export_preview(playlist_id):
     """What sending would do, for the page to confirm."""
+    try:
+        logged_in = export_spotify.user_client(_port()) is not None
+    except Exception:
+        logged_in = False
+    if not logged_in:  # nothing to confirm yet: the page goes straight to logging in
+        r, status = _spotify_login()
+        return jsonify(r.get_json()), 200
     con = db()
     p = export_spotify.plan(con, playlist_id)
     return jsonify({'name': p['name'], 'description': p['description'], 'count': len(p['uris']), 'warnings': p['warnings'],
@@ -320,6 +327,10 @@ PAGE = r"""<!doctype html>
   pre#job { white-space:pre-wrap; font-size:.78rem; margin:0; padding:8px 10px; max-height:40vh; overflow:auto; }
   form.show { border:2px solid var(--accent); border-radius:8px; padding:12px; margin:8px 0 16px; display:grid; gap:8px; }
   select.pick { font-size:.8rem; padding:2px 4px; max-width:8em; color:var(--ink2); }
+  dialog { border:2px solid var(--accent); border-radius:10px; background:var(--bg); color:var(--ink); padding:16px 18px; max-width:min(34rem, calc(100vw - 32px)); }
+  dialog::backdrop { background:rgba(0,0,0,.4); } dialog h2 { margin:0 0 8px; font-size:1.1rem; } dialog .body { max-height:60vh; overflow-y:auto; margin-bottom:12px; }
+  dialog ul { margin:4px 0 8px; padding-left:1.2em; } dialog input { width:100%; box-sizing:border-box; font-size:1rem; margin-top:4px; }
+  dialog .buttons { display:flex; gap:8px; justify-content:flex-end; } dialog p { margin:6px 0; }
   .msg { font-size:.9rem; color:var(--ink2); } .err { color:var(--accent); }
   @media (max-width:560px) { form.add, form.add .manual { grid-template-columns:1fr; } }
 </style></head><body><main>
@@ -333,12 +344,27 @@ PAGE = r"""<!doctype html>
 <aside id="jobpanel" hidden><div class="jobhead"><b id="jobtitle"></b><span class="msg" id="jobstate"></span><span style="flex:1"></span>
   <button class="link" id="jobmin" title="Collapse or expand">–</button><button class="link" id="jobclose" title="Close" hidden>×</button></div>
   <pre id="job"></pre></aside>
+<dialog id="dlg"><form method="dialog"><h2 id="dlgtitle"></h2><div class="body" id="dlgbody"></div><div class="buttons"><button value="cancel" id="dlgcancel" formnovalidate>Cancel</button><button value="ok" id="dlgok" class="primary">OK</button></div></form></dialog>
 <datalist id="artists"></datalist>
 <script>
 let pid = null, tracks = [], djs = [], meta = {}, dirty = false, openAt = null, editing = null;
 const $ = s => document.querySelector(s);
 const esc = s => (s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const dur = ms => ms ? Math.floor(ms/60000) + ':' + String(Math.floor(ms/1000)%60).padStart(2,'0') : '';
+// A page's own dialog in place of alert/confirm/prompt. ask({title, body, ok, cancel, field}) resolves true/false, or with
+// field ({label, value}) the typed text or null; cancel: null makes it a notice with one button.
+function ask({title, body = '', ok = 'OK', cancel = 'Cancel', field = null}) {
+  const d = $('#dlg');
+  $('#dlgtitle').textContent = title;
+  $('#dlgbody').innerHTML = body + (field ? `<label>${esc(field.label)}<input id="dlgfield" value="${esc(field.value || '')}" autocomplete="off"></label>` : '');
+  $('#dlgok').textContent = ok; $('#dlgcancel').textContent = cancel || ''; $('#dlgcancel').hidden = !cancel;
+  return new Promise(resolve => {
+    d.addEventListener('close', () => resolve(d.returnValue === 'ok' ? (field ? $('#dlgfield').value : true) : (field ? null : false)), {once: true});
+    d.returnValue = 'cancel'; d.showModal();
+    (field ? $('#dlgfield') : $('#dlgok')).focus();
+  });
+}
+const tell = (title, body) => ask({title, body, cancel: null});
 const post = (u, body) => fetch(u, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}).then(r => r.json());
 
 async function loadShows() {
@@ -373,27 +399,27 @@ function renderRoom(editing) {
     ${meta.spotify_url ? `<div><b>On Spotify:</b> <a href="${esc(meta.spotify_url)}" target="_blank" rel="noopener">${esc(meta.spotify_url)}</a></div>` : ''}</div></div>`;
 }
 function askNewDjs(r) {
-  const lines = r.confirm_new_djs.map(n => '• ' + n + (r.similar[n] && r.similar[n].length ? ` (did you mean ${r.similar[n].join(' or ')}?)` : ''));
-  return confirm('Not in the DJ list yet:\n' + lines.join('\n') + '\n\nOK creates them as new DJs. Cancel lets you fix the spelling.');
+  const items = r.confirm_new_djs.map(n => `<li>${esc(n)}${r.similar[n] && r.similar[n].length ? ` <i>(did you mean ${esc(r.similar[n].join(' or '))}?)</i>` : ''}</li>`).join('');
+  return ask({title: 'Not in the DJ list yet', body: `<ul>${items}</ul><p>Create them as new DJs, or go back and fix the spelling?</p>`, ok: 'Create them', cancel: 'Fix the spelling'});
 }
 async function postForm(url, fd) {  // asks before creating DJs nobody has heard of
   let r = await (await fetch(url, {method: 'POST', body: fd})).json();
   if (r.confirm_new_djs) {
-    if (!askNewDjs(r)) return {ok: false, error: 'Not saved: fix the DJ names and try again.'};
+    if (!await askNewDjs(r)) return {ok: false, error: 'Not saved: fix the DJ names and try again.'};
     fd.set('create', '1');
     r = await (await fetch(url, {method: 'POST', body: fd})).json();
   }
   return r;
 }
 async function newDj() {  // somebody joined mid-show; returns their dj_id or null
-  const name = (prompt('Who joined?') || '').trim();
+  const name = ((await ask({title: 'Who joined?', field: {label: 'Name'}, ok: 'Add'})) || '').trim();
   if (!name) return null;
   let r = await post(`/api/show/${pid}/dj`, {name});
   if (r.confirm_new_djs) {
-    if (!askNewDjs(r)) return null;
+    if (!await askNewDjs(r)) return null;
     r = await post(`/api/show/${pid}/dj`, {name, create: true});
   }
-  if (!r.ok) { alert(r.error || 'could not add'); return null; }
+  if (!r.ok) { await tell('Could not add', esc(r.error || 'something went wrong')); return null; }
   djs = (await (await fetch('/api/show/' + pid)).json()).djs; dirty = true;
   renderRoom();
   return r.dj_id;
@@ -462,9 +488,9 @@ document.addEventListener('click', async e => {
   if (d.add !== undefined) { openAt = +d.add; editing = null; render(); }
   if (d.cancel !== undefined) { openAt = editing = null; render(); }
   if (d.edit !== undefined) { editing = +d.edit; openAt = null; render(); }
-  if (d.remove !== undefined && confirm('Remove "' + tracks[+d.remove].name + '" from this show?')) {
+  if (d.remove !== undefined && await ask({title: 'Remove this track?', body: `<p>${esc(tracks[+d.remove].name)}</p><p>It comes out of this show only.</p>`, ok: 'Remove'})) {
     const r = await post('/api/remove', {playlist_id: pid, sequence: tracks[+d.remove].sequence});
-    if (r.ok) { dirty = true; await loadShows(); } else alert(r.error);
+    if (r.ok) { dirty = true; await loadShows(); } else await tell('Could not remove', esc(r.error));
   }
 });
 function openManual(form) {
@@ -545,7 +571,7 @@ document.addEventListener('click', async e => {
   const f = e.target.closest('form'); e.target.disabled = true;
   const dj = f.querySelector('[name=dj_id]')?.value || '';
   const r = await post('/api/insert', {playlist_id: pid, position: +f.dataset.at, spotify: id, dj_id: dj});
-  if (!r.ok) { e.target.disabled = false; alert(r.error); return; }
+  if (!r.ok) { e.target.disabled = false; await tell('Could not add', esc(r.error)); return; }
   dirty = true; openAt = null; await loadShows();
 });
 $('#newshow').addEventListener('click', () => {
@@ -590,25 +616,31 @@ async function pollJob() {  // the finish job's log, in the floating panel; also
   pre.textContent = j.lines.join('\n'); if (atEnd) pre.scrollTop = pre.scrollHeight;
   if (j.running) jobTimer = setTimeout(pollJob, 1500); else { dirty = false; render(); }
 }
-$('#send').addEventListener('click', async () => {
+async function sendToSpotify() {
   const p = await (await fetch('/api/export/' + pid)).json();
-  if (!p.count) { alert('None of this show\'s tracks are on Spotify, so there is nothing to send.'); return; }
+  if (p.error) { await tell('Spotify', esc(p.error)); return; }
+  if (p.login) {  // not logged in: go straight there, and come back to this show's confirmation
+    try { sessionStorage.setItem('sendAfterLogin', String(pid)); } catch (e) {}
+    $('#count').textContent = 'Logging in to Spotify…'; location.href = p.login; return;
+  }
+  if (!p.count) { await tell('Nothing to send', "<p>None of this show's tracks are on Spotify.</p>"); return; }
   const update = !!p.spotify_url;
-  const lines = [update ? 'This show is already on Spotify. Replace that playlist\'s tracks, description and picture?' : 'Make this playlist on your Spotify (public)?',
-    '', p.name, p.count + ' tracks' + (p.missing.length ? ', leaving out ' + p.missing.length + ' that are not on Spotify:' : '')]
-    .concat(p.missing.map(m => '   • ' + m.title + ' by ' + m.artists), ['', 'Description: ' + p.description, p.has_image ? 'The show\'s picture goes up as the cover.' : 'No picture for this show yet, so no cover.'], p.warnings.map(w => 'Note: ' + w));
-  if (!confirm(lines.join('\n'))) return;
+  const left = p.missing.length ? `<p>Leaving out ${p.missing.length} that are not on Spotify:</p><ul>${p.missing.map(m => `<li>${esc(m.title)} <i>by ${esc(m.artists)}</i></li>`).join('')}</ul>` : '';
+  const body = `<p><b>${esc(p.name)}</b></p><p>${p.count} tracks.</p>${left}<p><b>Description:</b> ${esc(p.description)}</p>
+    <p>${p.has_image ? "The show's picture goes up as the cover." : 'No picture for this show yet, so no cover.'}</p>${p.warnings.map(w => `<p><i>Note: ${esc(w)}</i></p>`).join('')}`;
+  const title = update ? "Replace this show's playlist on Spotify?" : 'Make this playlist on your Spotify (public)?';
+  if (!await ask({title, body: update ? '<p>It is already there: its tracks, description and picture are replaced.</p>' + body : body, ok: update ? 'Replace' : 'Make it'})) return;
   $('#send').disabled = true; $('#send').textContent = 'Sending…';
   const r = await post('/api/export/' + pid, {update});
   $('#send').disabled = false; $('#send').textContent = 'Send to Spotify';
-  if (r.login) { if (confirm('First, log in to Spotify (you will come back here, then press Send to Spotify again).')) location.href = r.login; return; }
-  if (!r.ok) { alert(r.error || 'could not send'); return; }
+  if (!r.ok) { await tell('Not sent', esc(r.error || 'something went wrong')); return; }
   await loadShow();
-  alert((r.created ? 'Made: ' : 'Updated: ') + r.url + '\n' + r.count + ' tracks.\nDrag it into the Bird Conferences folder in Spotify.' + (r.warnings.length ? '\n\n' + r.warnings.join('\n') : ''));
-});
+  await tell(r.created ? 'Made' : 'Updated', `<p><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a></p><p>${r.count} tracks.</p><p>Drag it into the Bird Conferences folder in Spotify (its API cannot do that).</p>${r.warnings.map(w => `<p><i>${esc(w)}</i></p>`).join('')}`);
+}
+$('#send').addEventListener('click', sendToSpotify);
 $('#finish').addEventListener('click', async () => {
   const r = await post('/api/finish', {playlist_id: pid});
-  if (!r.ok) { alert(r.error); return; }
+  if (!r.ok) { await tell('Could not start', esc(r.error)); return; }
   $('#jobpanel').classList.remove('min'); pollJob();
 });
 $('#jobmin').addEventListener('click', () => $('#jobpanel').classList.toggle('min'));
@@ -624,7 +656,7 @@ document.addEventListener('change', async e => {
   }
   if (isPick) {
     const r = await post('/api/dj', {playlist_id: pid, sequence: +el.dataset.seq, dj_id: el.value});
-    if (!r.ok) alert(r.error); else dirty = true;
+    if (!r.ok) await tell('Could not save', esc(r.error)); else dirty = true;
     await loadShow();
   }
 });
@@ -633,7 +665,11 @@ $('#rebuild').addEventListener('click', async () => {
   $('#dirty').textContent = 'updating search…'; await post('/api/rebuild', {}); dirty = false; render();
   $('#dirty').textContent = 'Search updated';
 });
-loadShows();
+loadShows().then(() => {  // back from logging in to Spotify: pick the show up where it was
+  let again = null;
+  try { again = sessionStorage.getItem('sendAfterLogin'); sessionStorage.removeItem('sendAfterLogin'); } catch (e) {}
+  if (again && [...$('#show').options].some(o => o.value === again)) { $('#show').value = again; loadShow().then(sendToSpotify); }
+});
 pollJob();
 </script></main></body></html>
 """
