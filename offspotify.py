@@ -17,6 +17,7 @@ import sqlite3
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import date
 
 import models
 
@@ -183,7 +184,17 @@ def _split_artists(artist):
     return [a.strip() for a in re.split(r'\s*;\s*', artist or '') if a.strip()]
 
 
-def insert_track(con, playlist_id, position, title, artist, url='', duration='', album='', dj_id=None):
+def parse_year(text):
+    """A year typed by hand (blank for none) as an int, or ValueError."""
+    text = str(text or '').strip()
+    if not text:
+        return None
+    if not text.isdigit() or not 1850 <= int(text) <= date.today().year + 1:
+        raise ValueError('the year should be four digits, like 1965')
+    return int(text)
+
+
+def insert_track(con, playlist_id, position, title, artist, url='', duration='', album='', dj_id=None, year=None):
     """Put a track into a show at `position` (0-based; len(tracks) or more means the end), pushing the rest down.
     `artist`: a name, or several separated by semicolons. `duration`: m:ss or blank. Returns the track_id."""
     title = ' '.join((title or '').split())
@@ -191,6 +202,7 @@ def insert_track(con, playlist_id, position, title, artist, url='', duration='',
     if not title or not artists:
         raise ValueError('a title and an artist are needed')
     ms = parse_duration(duration)
+    year = parse_year(year)
     url = clean_url(url)
     n = con.execute("select count(*) from playlist_track where playlist_id = ?", (playlist_id,)).fetchone()[0]
     position = max(0, min(int(position), n))
@@ -199,11 +211,11 @@ def insert_track(con, playlist_id, position, title, artist, url='', duration='',
     row = con.execute("select track_id from track where spotify_id = ?", (key,)).fetchone()
     if row:
         track_id = row['track_id']
-        con.execute("update track set name = ?, duration_ms = coalesce(?, duration_ms), external_url = ? where track_id = ?",
-                    (title, ms, url or None, track_id))
+        con.execute("update track set name = ?, duration_ms = coalesce(?, duration_ms), external_url = ?, year = ? where track_id = ?",
+                    (title, ms, url or None, year, track_id))
     else:
-        track_id = con.execute("insert into track (spotify_id, name, duration_ms, external_url, album_id) values (?, ?, ?, ?, ?)",
-                               (key, title, ms, url or None, get_album(con, album, artist_ids))).lastrowid
+        track_id = con.execute("insert into track (spotify_id, name, duration_ms, external_url, album_id, year) values (?, ?, ?, ?, ?, ?)",
+                               (key, title, ms, url or None, get_album(con, album, artist_ids), year)).lastrowid
         for a in artist_ids:
             con.execute("insert into track_artist (track_id, artist_id) values (?, ?)", (track_id, a))
     _place(con, playlist_id, position, track_id, dj_id)
@@ -245,10 +257,10 @@ def remove_track(con, playlist_id, sequence):
             con.execute("delete from album where album_id = ? and spotify_id like 'off-%'", (album_id,))
 
 
-def edit_track(con, playlist_id, sequence, title, artist, url='', duration='', album='', dj_id=None):
+def edit_track(con, playlist_id, sequence, title, artist, url='', duration='', album='', dj_id=None, year=None):
     """Change an off-Spotify track in place: remove it and insert the corrected one at the same place."""
     remove_track(con, playlist_id, sequence)
-    return insert_track(con, playlist_id, sequence, title, artist, url, duration, album, dj_id)
+    return insert_track(con, playlist_id, sequence, title, artist, url, duration, album, dj_id, year)
 
 
 def set_dj(con, playlist_id, sequence, dj_id):
@@ -264,7 +276,7 @@ def show_djs(con, playlist_id):
 
 def show_tracks(con, playlist_id):
     return [dict(r) for r in con.execute("""
-        select pt.sequence, pt.dj_id, t.track_id, t.name, t.duration_ms, t.spotify_id like 'off-%' off, t.external_url,
+        select pt.sequence, pt.dj_id, t.track_id, t.name, t.duration_ms, t.spotify_id like 'off-%' off, t.external_url, t.year,
                (select group_concat(a.name, '; ') from track_artist ta join artist a using(artist_id) where ta.track_id = t.track_id) artists,
                al.name album
         from playlist_track pt join track t using(track_id) left join album al using(album_id)
@@ -478,7 +490,7 @@ def add_show_dj(con, playlist_id, name, create=False):
     return check_djs(con, [name])[0]['dj_id']
 
 
-PLAYED_ON = re.compile(r'^\s*What we played for each other on [\d/]+\.?\s*')
+PLAYED_ON = re.compile(r'^\s*What [^.]{1,60}? played for each other on [\d/]+\.?\s*')
 
 
 def image_path(date):
