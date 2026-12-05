@@ -7,7 +7,7 @@ said what was missing there ("you'll have to imagine ...").
 
 Local only: it listens on 127.0.0.1, it is a separate Flask app that app.py never imports, and it writes birdnest.db
 directly (git is the undo; don't run it while load_playlist.py is). Saved changes reach the site's search index and
-analysis cache when you press "Update search" (or run Finish show), and the site when you deploy.
+analysis cache when you press "Update search" (or run Enrich show), and the site when you deploy.
 """
 import html
 import sys
@@ -336,9 +336,9 @@ PAGE = r"""<!doctype html>
 </style></head><body><main>
 <h1>Add tracks that aren't on Spotify</h1>
 <div id="top"><div class="bar"><select id="show"></select><button id="newshow">＋ New show</button><span class="msg" id="count"></span>
-  <span style="flex:1"></span><span class="msg" id="dirty"></span><button id="rebuild" title="Makes the site's search find the tracks you added or changed (and refreshes its stats). Quick. Finish show does this too, so you only need it after small edits.">Update search</button>
+  <span style="flex:1"></span><span class="msg" id="dirty"></span><button id="rebuild" title="Makes the site's search find the tracks you added or changed (and refreshes its stats). Quick. Enrich show does this too, so you only need it after small edits.">Update search</button>
   <button id="send" title="Makes (or updates) this show's playlist on your Spotify: its tracks that are on Spotify, the description and the picture. Spotify can't put it in a folder; drag it into Bird Conferences yourself.">Send to Spotify</button>
-  <button id="finish" class="primary" title="Everything load_playlist.py does after loading: artists, albums, MusicBrainz, Wikidata, tile, rebuild. Slow; runs in the background">Finish show</button></div>
+  <button id="finish" class="primary" title="Everything load_playlist.py does after loading: artists, albums, MusicBrainz, Wikidata, tile, rebuild. Slow; runs in the background. Nothing is published: the site changes when you commit birdnest.db and deploy">Enrich show</button></div>
 <div id="note"></div></div>
 <div id="newform"></div><div id="list"></div>
 <aside id="jobpanel" hidden><div class="jobhead"><b id="jobtitle"></b><span class="msg" id="jobstate"></span><span style="flex:1"></span>
@@ -610,9 +610,9 @@ async function pollJob() {  // the finish job's log, in the floating panel; also
   if (!j.running && !j.lines.length) return;
   const panel = $('#jobpanel'), pre = $('#job'), atEnd = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 30;
   panel.hidden = false;
-  $('#jobtitle').textContent = 'Finishing ' + (j.title || 'show');
+  $('#jobtitle').textContent = 'Enriching ' + (j.title || 'show');
   $('#jobstate').textContent = j.running ? 'running…' : (j.lines.some(l => l.includes('FAILED')) ? 'done, with failures' : 'done');
-  $('#finish').disabled = j.running; $('#finish').textContent = j.running ? 'Finishing…' : 'Finish show'; $('#jobclose').hidden = j.running;
+  $('#finish').disabled = j.running; $('#finish').textContent = j.running ? 'Enriching…' : 'Enrich show'; $('#jobclose').hidden = j.running;
   pre.textContent = j.lines.join('\n'); if (atEnd) pre.scrollTop = pre.scrollHeight;
   if (j.running) jobTimer = setTimeout(pollJob, 1500); else { dirty = false; render(); }
 }
