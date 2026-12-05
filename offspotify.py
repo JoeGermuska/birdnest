@@ -478,7 +478,7 @@ def add_show_dj(con, playlist_id, name, create=False):
     return check_djs(con, [name])[0]['dj_id']
 
 
-PLAYED_ON = re.compile(r'^\s*What we played for each other on [\d/]+\.?\s*')
+PLAYED_ON = re.compile(r'^\s*What [^.]{1,60}? played for each other on [\d/]+\.?\s*')
 
 
 def image_path(date):

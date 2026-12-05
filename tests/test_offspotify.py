@@ -318,3 +318,13 @@ def test_the_show_page_has_a_picked_by_column_only_where_picks_are_known():
     other = c.get(f'/playlist/{without}').get_data(as_text=True)
     assert 'Picked by' not in other and 'know who picked which track' in other
     assert 'Who picked each track is in the table' in page
+
+
+def test_a_note_edit_keeps_an_opening_that_names_who_played(con):
+    pid = a_show(con)
+    con.execute("update playlist set description = ? where playlist_id = ?",
+                ('What Heath &amp; Joe played for each other on 3/4/2021. Hi. Playlist image: A bird by B', pid))
+    assert offspotify.show_meta(con, pid)['note'] == 'Hi.'
+    offspotify.update_show(con, pid, 'Hello.', 'A bird by B')
+    text = con.execute("select description from playlist where playlist_id = ?", (pid,)).fetchone()[0]
+    assert text == 'What Heath & Joe played for each other on 3/4/2021. Hello. Playlist image: A bird by B'
