@@ -486,10 +486,13 @@ table.show-tracks .num {
 
 table.show-tracks .seq,
 table.show-tracks .album,
-table.show-tracks .label {
+table.show-tracks .label,
+table.show-tracks .picker {
     color: var(--ink-3);
     font-size: var(--size-note);
 }
+
+table.show-tracks th.picker { white-space: nowrap; }
 
 table.show-tracks a {
     color: var(--ink);
@@ -813,6 +816,7 @@ table.artist-tracks .played a.date { display: block; font-variant-numeric: tabul
     table.show-tracks:not(.artist-tracks):not(.search-tracks) td:nth-child(3) { grid-column: 2; grid-row: 2; color: var(--ink-2); }
     table.show-tracks:not(.artist-tracks):not(.search-tracks) .album { grid-column: 2 / span 2; grid-row: 3; }
     table.show-tracks:not(.artist-tracks):not(.search-tracks) td:nth-child(5) { grid-column: 3; grid-row: 1; }
+    table.show-tracks td.picker { grid-column: 3; grid-row: 2; text-align: right; }
     table.show-tracks td.notes { grid-column: 2 / span 2; grid-row: 4; }
     table.show-tracks td.notes .badge { margin-top: 4px; }
 
