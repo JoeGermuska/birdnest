@@ -36,26 +36,25 @@ def a_show(con):
     return con.execute("select playlist_id from playlist where date = '2021-03-04'").fetchone()[0]
 
 
-def test_imagine_lines_go_before_the_image_credit():
-    text, warnings = ex.description_for('What we played for each other on 3/4/2021. Hi. Playlist image: A bird by B',
-                                        [('Song', 'Band', 'Earlier')])
-    assert text == ('What we played for each other on 3/4/2021. Hi. You\'ll have to imagine "Song" by Band right after '
-                    '"Earlier" cause it ain\'t on Spotify. Playlist image: A bird by B') and not warnings
+def test_a_pointer_to_the_show_page_goes_before_the_image_credit_when_tracks_are_missing():
+    text, warnings = ex.description_for('What we played on 3/4/2021. Hi. Playlist image: A bird by B', '2021-03-04', True)
+    assert text == ('What we played on 3/4/2021. Hi. Includes tracks not on Spotify: see '
+                    'https://birdsconferring.com/playlist/2021-03-04 for the complete playlist. Playlist image: A bird by B')
+    assert not warnings
 
 
-def test_an_existing_imagine_note_is_left_alone():
-    text, _ = ex.description_for('x. You\'ll have to imagine "S" by B.', [('S', 'B', None)])
-    assert text == 'x. You\'ll have to imagine "S" by B.'
+def test_no_pointer_when_everything_is_on_spotify():
+    assert ex.description_for('x. Playlist image: y', '2021-03-04', False)[0] == 'x. Playlist image: y'
 
 
-def test_long_descriptions_drop_imagine_lines_not_the_credit():
-    missing = [(f'Song number {i}', 'Some Band', 'Before') for i in range(6)]
-    text, warnings = ex.description_for('What we played. Playlist image: A bird by B', missing)
-    assert len(text) <= ex.DESCRIPTION_LIMIT and text.endswith('Playlist image: A bird by B') and warnings
+def test_a_long_note_gives_way_to_the_pointer_and_the_credit():
+    text, warnings = ex.description_for('N' * 400 + ' Playlist image: A bird by B', '2021-03-04', True)
+    assert len(text) <= ex.DESCRIPTION_LIMIT and warnings
+    assert '/playlist/2021-03-04' in text and text.endswith('Playlist image: A bird by B')
 
 
 def test_html_escaped_descriptions_are_unescaped():
-    text, _ = ex.description_for('on 11&#x2F;19&#x2F;2026. You&#x27;ll', [])
+    text, _ = ex.description_for('on 11&#x2F;19&#x2F;2026. You&#x27;ll', '2026-11-19', False)
     assert text == "on 11/19/2026. You'll"
 
 
@@ -66,7 +65,7 @@ def test_plan_leaves_out_off_spotify_tracks_and_says_where(con):
     p = ex.plan(con, pid)
     assert len(p['uris']) == n and all(u.startswith('spotify:track:') and 'off-' not in u for u in p['uris'])
     assert p['missing'][0][0] == 'Imaginary Song' and p['missing'][0][2]  # after the track before it
-    assert 'Imaginary Song' in p['description']
+    assert '/playlist/' in p['description']
 
 
 def test_send_makes_a_public_playlist_in_order_and_remembers_it(con):

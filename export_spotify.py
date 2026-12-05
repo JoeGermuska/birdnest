@@ -38,30 +38,32 @@ def user_client(port):
     return spotipy.Spotify(auth_manager=auth) if token else None
 
 
-def imagine_line(title, artists, after):
-    line = f'You\'ll have to imagine "{title}" by {artists}'
-    return line + (f' right after "{after}"' if after else '') + " cause it ain't on Spotify."
+SITE = 'https://birdsconferring.com'
 
 
-def description_for(show_description, missing):
-    """(text, warnings): the show's description with an imagine line for each missing track, put before the image
-    credit, and cut to what Spotify allows (dropping imagine lines from the end first)."""
+def complete_pointer(date):
+    return f'Includes tracks not on Spotify: see {SITE}/playlist/{date} for the complete playlist.'
+
+
+def description_for(show_description, date, has_missing):
+    """(text, warnings): the show's description with, if some tracks aren't on Spotify, a pointer to the show's page for
+    the complete playlist (put before the image credit), cut to what Spotify allows (the note gives way, never the
+    pointer or the credit)."""
     text = ' '.join(html.unescape(show_description or '').split())
     before, sep, credit = text.partition('Playlist image:')
     before = before.strip()
-    lines = [imagine_line(*m) for m in missing if 'imagine' not in text.lower()]
+    pointer = complete_pointer(date) if has_missing else ''
     tail = (' ' + sep + credit.rstrip()) if sep else ''
-    kept = list(lines)
-    while kept and len(' '.join([before] + kept).strip() + tail) > DESCRIPTION_LIMIT:
-        kept.pop()
-    out = ' '.join([before] + kept).strip() + tail
-    warnings = []
-    if len(kept) < len(lines):
-        warnings.append(f"the description is too long for Spotify's {DESCRIPTION_LIMIT} characters, so "
-                        f"{len(lines) - len(kept)} \"imagine\" line(s) were left out")
+    join = lambda b: ' '.join(x for x in (b, pointer) if x) + tail
+    out, warnings = join(before), []
+    if len(out) > DESCRIPTION_LIMIT:
+        room = DESCRIPTION_LIMIT - len(join('')) - 2
+        before = (before[:room].rstrip() + '…') if room > 0 else ''
+        out = join(before)
+        warnings.append(f"the note was cut to fit Spotify's {DESCRIPTION_LIMIT} characters")
     if len(out) > DESCRIPTION_LIMIT:
         out = out[:DESCRIPTION_LIMIT - 1].rstrip() + '…'
-        warnings.append(f"the description was cut to Spotify's {DESCRIPTION_LIMIT} characters")
+        warnings.append('the description is still too long and was cut')
     return out, warnings
 
 
@@ -77,7 +79,7 @@ def plan(con, playlist_id):
         sid = con.execute('select spotify_id from track where track_id = ?', (t['track_id'],)).fetchone()[0]
         uris.append('spotify:track:' + sid)
         previous = t['name']
-    description, warnings = description_for(row['description'], missing)
+    description, warnings = description_for(row['description'], row['date'], bool(missing))
     return {'name': row['name'], 'date': row['date'], 'description': description, 'uris': uris, 'missing': missing,
             'warnings': warnings, 'spotify_id': row['spotify_id'], 'spotify_url': row['spotify_url']}
 
