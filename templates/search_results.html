@@ -51,7 +51,7 @@
         <tbody>
             {% for track in tracks %}
             <tr>
-                <td class="links">{{ track_links(track.spotify_url, track.name) }}</td>
+                <td class="links">{{ track_links(track.spotify_url, track.name, track.external_url) }}</td>
                 <td class="thumb">{% if track.album and track.album.images %}{% with img = track.album.image_url(max_size=64) %}{% if img %}<img src="{{ img }}" alt="" width="40" height="40" loading="lazy">{% endif %}{% endwith %}{% endif %}</td>
                 <td>
                     <span class="track-name">{{ track.name }}</span>

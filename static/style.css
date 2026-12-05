@@ -390,6 +390,8 @@ section.show {
     color: inherit;
 }
 
+.off-spotify-count { border-bottom: 1px dotted var(--ink-3); cursor: help; }
+
 .novelty {
     display: flex;
     align-items: center;
