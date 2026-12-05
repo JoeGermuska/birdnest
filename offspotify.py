@@ -481,15 +481,20 @@ def add_show_dj(con, playlist_id, name, create=False):
 PLAYED_ON = re.compile(r'^\s*What we played for each other on [\d/]+\.?\s*')
 
 
+def image_path(date):
+    """The show's picture file, or None."""
+    return next((p for e in ('jpg', 'jpeg', 'png', 'webp') if os.path.exists(p := os.path.join(IMAGES_DIR, f'{date}.{e}'))), None)
+
+
 def show_meta(con, playlist_id):
-    """{'date', 'note', 'credit', 'image'} from a show's description, split the way the show page does."""
+    """{'date', 'note', 'credit', 'has_image', 'spotify_url'} from a show's description, split the way the show page does."""
     import html as _html
-    row = con.execute("select date, description from playlist where playlist_id = ?", (playlist_id,)).fetchone()
+    row = con.execute("select date, description, spotify_url from playlist where playlist_id = ?", (playlist_id,)).fetchone()
     text = PLAYED_ON.sub('', _html.unescape(row['description'] or ''))
     note, _, credit = text.partition('Playlist image:')
     image = next((e for e in ('jpg', 'jpeg', 'png', 'webp') if os.path.exists(os.path.join(IMAGES_DIR, f"{row['date']}.{e}"))), None)
     return {'date': row['date'], 'note': ' '.join(note.split()), 'credit': ' '.join(credit.split()).rstrip('.') if credit else '',
-            'has_image': bool(image)}
+            'has_image': bool(image), 'spotify_url': row['spotify_url']}
 
 
 def update_show(con, playlist_id, note, credit):
